@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { AppNav } from "@/components/AppNav";
 import { createClient } from "@/lib/supabase";
 import { apiRequest } from "@/lib/api";
 
@@ -46,15 +47,7 @@ export default function InvoicesPage() {
 
   return (
     <div style={s.page}>
-      <nav style={s.nav}>
-        <span style={s.wordmark}>Node-Agent</span>
-        <div style={s.navLinks}>
-          <a href="/dashboard" style={s.navLink}>Dashboard</a>
-          <a href="/clients" style={s.navLink}>Clients</a>
-          <a href="/projects" style={s.navLink}>Projects</a>
-          <a href="/invoices" style={{ ...s.navLink, color: "#e8d5b0" }}>Invoices</a>
-        </div>
-      </nav>
+      <AppNav active="invoices" />
 
       <main style={s.main}>
         <h1 style={s.h1}>Invoices</h1>

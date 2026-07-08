@@ -1,5 +1,9 @@
 const BACKEND_URL = process.env.NEXT_PUBLIC_BACKEND_URL ?? "http://localhost:8000";
-const WS_URL = process.env.NEXT_PUBLIC_WS_URL ?? "ws://localhost:8000";
+export const WS_URL = process.env.NEXT_PUBLIC_WS_URL ?? "ws://localhost:8000";
+
+export function getErrorMessage(err: unknown, fallback = "Unexpected error"): string {
+  return err instanceof Error ? err.message : String(err || fallback);
+}
 
 export async function apiRequest<T>(
   path: string,
@@ -25,7 +29,9 @@ export async function apiRequest<T>(
     try {
       const parsed = JSON.parse(body);
       detail = parsed.detail ?? parsed.message ?? body;
-    } catch {}
+    } catch (err) {
+      console.warn("Could not parse API error response as JSON", err);
+    }
     throw new Error(`API error ${res.status}: ${detail}`);
   }
   return res.json();
@@ -53,7 +59,9 @@ export function openIngestionStream(
   ws.onmessage = (msg) => {
     try {
       onEvent(JSON.parse(msg.data));
-    } catch {}
+    } catch (err) {
+      onEvent({ event: "error", message: `Invalid progress event: ${getErrorMessage(err)}` });
+    }
   };
   return ws;
 }
@@ -65,7 +73,11 @@ export function openAgentStream(
 ): WebSocket {
   const ws = new WebSocket(`${WS_URL}/agent/stream/${runId}?token=${encodeURIComponent(token)}`);
   ws.onmessage = (msg) => {
-    try { onEvent(JSON.parse(msg.data)); } catch {}
+    try {
+      onEvent(JSON.parse(msg.data));
+    } catch (err) {
+      onEvent({ event: "error", summary: `Invalid agent event: ${getErrorMessage(err)}` });
+    }
   };
   return ws;
 }

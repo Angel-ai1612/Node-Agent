@@ -7,7 +7,7 @@ class Settings(BaseSettings):
 
     # Groq (LLM — free tier)
     groq_api_key: str = ""
-    groq_model: str = "openai/gpt-oss-120b"
+    groq_model: str = "mixtral-8x7b-32768"
     anthropic_api_key: str = ""
 
     # Supabase (DB + Auth + Storage + full-text search)
@@ -24,11 +24,15 @@ class Settings(BaseSettings):
     # Razorpay (optional)
     razorpay_key_id: str = ""
     razorpay_key_secret: str = ""
+    razorpay_starter_plan_id: str = ""
+    razorpay_growth_plan_id: str = ""
+    razorpay_agency_plan_id: str = ""
 
     # App
     secret_key: str = "change-me"
     frontend_url: str = "http://localhost:3000"
     request_timeout: int = 120
+    rate_limit_per_minute: int = 600
     database_url: str = ""
     embeddings_service_url: str = ""
     qdrant_url: str = ""

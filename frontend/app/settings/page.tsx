@@ -2,8 +2,9 @@
 
 import { Suspense, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import { AppNav } from "@/components/AppNav";
 import { createClient } from "@/lib/supabase";
-import { apiRequest } from "@/lib/api";
+import { apiRequest, getErrorMessage } from "@/lib/api";
 
 interface BillingStatus {
   plan: string;
@@ -19,13 +20,6 @@ interface Plan {
   price_inr: number;
   features: string[];
 }
-
-const NAV_LINKS = [
-  { href: "/dashboard", label: "Dashboard" },
-  { href: "/analytics", label: "Analytics" },
-  { href: "/chat",      label: "Ask" },
-  { href: "/settings",  label: "Settings", active: true },
-];
 
 function SettingsPageInner() {
   const router = useRouter();
@@ -73,8 +67,8 @@ function SettingsPageInner() {
       // In production: open Razorpay checkout JS here
       // For now: show subscription ID to confirm flow works
       alert(`Subscription created: ${res.subscription_id}\n\nIn production, Razorpay checkout opens here.`);
-    } catch (e: any) {
-      alert(`Error: ${e.message}`);
+    } catch (e: unknown) {
+      alert(`Error: ${getErrorMessage(e)}`);
     }
     setSubscribing(null);
   }
@@ -83,21 +77,14 @@ function SettingsPageInner() {
     try {
       const res = await apiRequest<{ auth_url: string }>("/auth/google/connect", { token });
       window.location.href = res.auth_url;
-    } catch (e: any) {
-      alert(`Error: ${e.message}`);
+    } catch (e: unknown) {
+      alert(`Error: ${getErrorMessage(e)}`);
     }
   }
 
   return (
     <div style={s.page}>
-      <nav style={s.nav}>
-        <span style={s.wordmark}>Node-Agent</span>
-        <div style={s.navLinks}>
-          {NAV_LINKS.map(l => (
-            <a key={l.href} href={l.href} style={{ ...s.navLink, ...(l.active ? s.navLinkActive : {}) }}>{l.label}</a>
-          ))}
-        </div>
-      </nav>
+      <AppNav active="settings" />
 
       <main style={s.main}>
         <h1 style={s.h1}>Settings</h1>
@@ -133,8 +120,8 @@ function SettingsPageInner() {
                       try {
                         await apiRequest("/billing/cancel", { method: "POST", token });
                         alert("Subscription will cancel at end of billing cycle.");
-                      } catch (e: any) {
-                        alert(`Error: ${e.message}`);
+                      } catch (e: unknown) {
+                        alert(`Error: ${getErrorMessage(e)}`);
                       }
                     }}>Cancel</button>
                   )}

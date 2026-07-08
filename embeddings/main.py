@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
 from functools import lru_cache
 
 from fastapi import FastAPI, HTTPException
@@ -10,6 +12,7 @@ from sentence_transformers import SentenceTransformer
 
 MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
 EMBEDDING_DIMENSION = 384
+logger = logging.getLogger("embeddings")
 
 app = FastAPI(title="Node-Agent Embeddings", version="0.1.0")
 
@@ -18,9 +21,18 @@ class EmbedRequest(BaseModel):
     texts: list[str] = Field(default_factory=list)
 
 
-@lru_cache
+@lru_cache(maxsize=None)
 def get_model() -> SentenceTransformer:
     return SentenceTransformer(MODEL_NAME)
+
+
+@app.on_event("startup")
+async def warmup_model() -> None:
+    try:
+        await asyncio.to_thread(get_model)
+        logger.info("Embedding model warmed up: %s", MODEL_NAME)
+    except Exception as exc:
+        logger.warning("Embedding model warmup failed: %s", exc)
 
 
 @app.get("/health")

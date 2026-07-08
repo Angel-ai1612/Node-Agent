@@ -30,6 +30,14 @@ class CurrentUser(BaseModel):
     email: str
 
 
+class ProfileUpdate(BaseModel):
+    business_name: str
+    gstin: str = ""
+    phone: str = ""
+    city: str = ""
+    state: str = ""
+
+
 def decode_supabase_token(token: str) -> CurrentUser:
     settings = get_settings()
     if not is_configured(settings.supabase_jwt_secret):
@@ -138,6 +146,38 @@ async def me(user: Annotated[CurrentUser, Depends(get_current_user)]):
     """Return the current authenticated user."""
     ensure_user_profile(user)
     return {"id": user.id, "email": user.email}
+
+
+@router.put("/profile")
+async def update_profile(
+    body: ProfileUpdate,
+    user: Annotated[CurrentUser, Depends(get_current_user)],
+):
+    """Update the app profile row with the service-key backend client."""
+    db = get_db()
+    try:
+        db.table("users").upsert({
+            "id": user.id,
+            "email": user.email or f"{user.id}@unknown.local",
+            "business_name": body.business_name,
+            "gstin": body.gstin,
+            "phone": body.phone,
+            "city": body.city,
+            "state": body.state,
+        }).execute()
+    except httpx.HTTPError as exc:
+        logger.error("Supabase profile update failed: %s", exc)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Supabase is unreachable while updating your profile.",
+        ) from exc
+    except Exception as exc:
+        logger.error("Supabase profile update failed: %s", exc)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Could not update your profile. Confirm db/schema.sql has been run.",
+        ) from exc
+    return {"id": user.id, "email": user.email, **body.model_dump()}
 
 
 # ── Google OAuth ──────────────────────────────────────────────────────────────

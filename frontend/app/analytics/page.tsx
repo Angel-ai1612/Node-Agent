@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { AppNav } from "@/components/AppNav";
 import { createClient } from "@/lib/supabase";
 import { apiRequest } from "@/lib/api";
 
@@ -27,15 +28,6 @@ interface ClientRow {
   total_revenue_inr: number;
   invoice_count: number;
 }
-
-const NAV_LINKS = [
-  { href: "/dashboard", label: "Dashboard" },
-  { href: "/clients",   label: "Clients" },
-  { href: "/projects",  label: "Projects" },
-  { href: "/invoices",  label: "Invoices" },
-  { href: "/analytics", label: "Analytics", active: true },
-  { href: "/chat",      label: "Ask" },
-];
 
 export default function AnalyticsPage() {
   const router = useRouter();
@@ -73,14 +65,7 @@ export default function AnalyticsPage() {
 
   return (
     <div style={s.page}>
-      <nav style={s.nav}>
-        <span style={s.wordmark}>Node-Agent</span>
-        <div style={s.navLinks}>
-          {NAV_LINKS.map(l => (
-            <a key={l.href} href={l.href} style={{ ...s.navLink, ...(l.active ? s.navLinkActive : {}) }}>{l.label}</a>
-          ))}
-        </div>
-      </nav>
+      <AppNav active="analytics" />
 
       <main style={s.main}>
         <h1 style={s.h1}>Analytics</h1>

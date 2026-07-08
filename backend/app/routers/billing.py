@@ -49,7 +49,7 @@ PLANS = {
             "WhatsApp follow-up links",
             "Basic RAG chat (50 queries/day)",
         ],
-        "razorpay_plan_id": "",   # set in Razorpay dashboard
+        "razorpay_plan_id": settings.razorpay_starter_plan_id,
     },
     "growth": {
         "name": "Growth",
@@ -69,7 +69,7 @@ PLANS = {
             "Razorpay payment links",
             "Advanced RAG chat (200 queries/day)",
         ],
-        "razorpay_plan_id": "",
+        "razorpay_plan_id": settings.razorpay_growth_plan_id,
     },
     "agency": {
         "name": "Agency",
@@ -89,7 +89,7 @@ PLANS = {
             "Custom invoice templates (coming soon)",
             "Team members (coming soon)",
         ],
-        "razorpay_plan_id": "",
+        "razorpay_plan_id": settings.razorpay_agency_plan_id,
     },
 }
 
@@ -147,12 +147,26 @@ async def subscribe(
     plan_data = PLANS[body.plan]
     razorpay_plan_id = plan_data.get("razorpay_plan_id", "")
 
+    if body.plan == "starter":
+        db = get_db()
+        db.table("users").update({
+            "plan": "starter",
+            "subscription_id": None,
+            "subscription_status": "inactive",
+        }).eq("id", user.id).execute()
+        return {
+            "subscription_id": "",
+            "razorpay_key": settings.razorpay_key_id,
+            "plan": body.plan,
+            "amount": 0,
+        }
+
     if not razorpay_plan_id:
-        raise HTTPException(status_code=503, detail="Billing not yet configured — contact support")
+        raise HTTPException(status_code=503, detail=f"Billing is not configured for the {plan_data['name']} plan. Set the matching Razorpay plan ID.")
 
     auth = (settings.razorpay_key_id, settings.razorpay_key_secret)
 
-    async with httpx.AsyncClient() as client:
+    async with httpx.AsyncClient(timeout=httpx.Timeout(settings.request_timeout)) as client:
         resp = await client.post(
             f"{RAZORPAY_API}/subscriptions",
             auth=auth,
@@ -233,7 +247,7 @@ async def cancel_subscription(user: Annotated[CurrentUser, Depends(get_current_u
     if not sub_id:
         raise HTTPException(status_code=400, detail="No active subscription")
 
-    async with httpx.AsyncClient() as client:
+    async with httpx.AsyncClient(timeout=httpx.Timeout(settings.request_timeout)) as client:
         resp = await client.post(
             f"{RAZORPAY_API}/subscriptions/{sub_id}/cancel",
             auth=(settings.razorpay_key_id, settings.razorpay_key_secret),

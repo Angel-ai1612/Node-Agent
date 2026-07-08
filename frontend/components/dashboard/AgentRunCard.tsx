@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { apiRequest, openAgentStream } from "@/lib/api";
+import { apiRequest, getErrorMessage } from "@/lib/api";
 
 interface ToolCall {
   tool: string;
@@ -55,9 +55,9 @@ export function AgentRunCard({ docId, token, autoRun = false, onComplete }: Agen
       setStatus(data.status === "completed" ? "completed" : "failed");
       setStreamMsg("");
       if (data.status === "completed") onComplete?.();
-    } catch (err: any) {
+    } catch (err: unknown) {
       setStatus("failed");
-      setStreamMsg(err.message ?? "Agent run failed");
+      setStreamMsg(getErrorMessage(err, "Agent run failed"));
     }
   }
 
@@ -100,9 +100,9 @@ export function AgentRunCard({ docId, token, autoRun = false, onComplete }: Agen
           )}
           {result.client_id && (
             <div style={s.links}>
-              <a href={`/clients/${result.client_id}`} style={s.link}>View client →</a>
+              <a href={`/clients?clientId=${encodeURIComponent(result.client_id)}`} style={s.link}>View client →</a>
               {result.project_id && (
-                <a href={`/projects/${result.project_id}`} style={s.link}>View project →</a>
+                <a href={`/projects?projectId=${encodeURIComponent(result.project_id)}`} style={s.link}>View project →</a>
               )}
             </div>
           )}

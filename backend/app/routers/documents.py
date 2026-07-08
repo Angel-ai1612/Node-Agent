@@ -108,17 +108,17 @@ async def _process_document_upload(
         set_progress(doc_id, "parsing", "Parsing document")
         if doc_type == "whatsapp_export":
             raw = file_bytes.decode("utf-8", errors="replace")
-            parsed = parse_whatsapp_export(raw)
+            parsed = await asyncio.to_thread(parse_whatsapp_export, raw)
             text = parsed["transcript"]
         else:
-            parsed = parse_pdf(file_bytes)
+            parsed = await asyncio.to_thread(parse_pdf, file_bytes)
             text = parsed.full_text
 
         if not text.strip():
             raise ValueError("No extractable text found")
 
         set_progress(doc_id, "chunking", "Chunking document")
-        chunks = chunk_text(text)
+        chunks = await asyncio.to_thread(chunk_text, text)
         if not chunks:
             raise ValueError("No non-empty chunks produced from extracted text")
 

@@ -2,7 +2,7 @@
 
 import { useCallback, useRef, useState } from "react";
 import { Upload, CheckCircle, AlertCircle, Loader2 } from "lucide-react";
-import { uploadDocument, openIngestionStream } from "@/lib/api";
+import { uploadDocument, openIngestionStream, getErrorMessage } from "@/lib/api";
 
 type Stage = "idle" | "uploading" | "processing" | "indexed" | "failed";
 
@@ -75,9 +75,9 @@ export function UploadZone({ token, onComplete }: UploadZoneProps) {
           setStage("failed");
           setMessage("Upload reached the backend, but the progress stream could not connect.");
         };
-      } catch (err: any) {
+      } catch (err: unknown) {
         setStage("failed");
-        setMessage(err.message ?? "Upload failed");
+        setMessage(getErrorMessage(err, "Upload failed"));
       } finally {
         if (inputRef.current) inputRef.current.value = "";
       }

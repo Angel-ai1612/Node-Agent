@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { AppNav } from "@/components/AppNav";
 import { createClient } from "@/lib/supabase";
 import { apiRequest } from "@/lib/api";
 
@@ -32,19 +33,24 @@ export default function ClientsPage() {
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
       if (!session) { router.push("/auth/login"); return; }
-      setToken(session.access_token);
-      apiRequest<ClientRow[]>("/clients/", { token: session.access_token })
+      const accessToken = session.access_token;
+      const selectedClientId = new URLSearchParams(window.location.search).get("clientId");
+      setToken(accessToken);
+      apiRequest<ClientRow[]>("/clients/", { token: accessToken })
         .then(setClients)
         .catch((err) => setError(err instanceof Error ? err.message : "Could not load clients."))
         .finally(() => setLoading(false));
+      if (selectedClientId) {
+        openClient(selectedClientId, accessToken);
+      }
     });
   }, []);
 
-  async function openClient(id: string) {
+  async function openClient(id: string, authToken = token) {
     setDetailLoading(true);
     setError("");
     try {
-      const detail = await apiRequest<ClientDetail>(`/clients/${id}`, { token });
+      const detail = await apiRequest<ClientDetail>(`/clients/${id}`, { token: authToken });
       setSelected(detail);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load client.");
@@ -55,17 +61,7 @@ export default function ClientsPage() {
 
   return (
     <div style={s.page}>
-      <nav style={s.nav}>
-        <span style={s.wordmark}>Node-Agent</span>
-        <div style={s.navLinks}>
-          <a href="/dashboard" style={s.navLink}>Dashboard</a>
-          <a href="/clients" style={{ ...s.navLink, color: "#e8d5b0" }}>Clients</a>
-          <a href="/projects" style={s.navLink}>Projects</a>
-          <a href="/invoices" style={s.navLink}>Invoices</a>
-          <a href="/chat" style={s.navLink}>Ask</a>
-          <a href="/analytics" style={s.navLink}>Analytics</a>
-        </div>
-      </nav>
+      <AppNav active="clients" />
 
       <main style={s.main}>
         {selected ? (

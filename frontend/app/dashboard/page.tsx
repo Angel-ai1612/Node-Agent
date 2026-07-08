@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { AppNav } from "@/components/AppNav";
 import { UploadZone } from "@/components/dashboard/UploadZone";
 import { AgentRunCard } from "@/components/dashboard/AgentRunCard";
 import { createClient } from "@/lib/supabase";
@@ -52,22 +53,15 @@ export default function DashboardPage() {
 
   return (
     <div style={s.page}>
-      <nav style={s.nav}>
-        <span style={s.wordmark}>Node-Agent</span>
-        <div style={s.navLinks}>
-          <a href="/dashboard" style={{ ...s.navLink, color: "#e8d5b0" }}>Dashboard</a>
-          <a href="/clients" style={s.navLink}>Clients</a>
-          <a href="/projects" style={s.navLink}>Projects</a>
-          <a href="/invoices" style={s.navLink}>Invoices</a>
-          <a href="/chat" style={s.navLink}>Ask</a>
-          <a href="/analytics" style={s.navLink}>Analytics</a>
-          <a href="/settings" style={s.navLink}>Settings</a>
-        </div>
-        <div style={s.navRight}>
+      <AppNav
+        active="dashboard"
+        right={
+          <>
           <span style={s.navEmail}>{email}</span>
           <button style={s.signOutBtn} onClick={signOut}>Sign out</button>
-        </div>
-      </nav>
+          </>
+        }
+      />
 
       <main style={s.main}>
         <div style={s.header}>

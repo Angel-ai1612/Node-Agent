@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase";
-import { apiRequest } from "@/lib/api";
+import { apiRequest, getErrorMessage } from "@/lib/api";
 
 type Step = "profile" | "upload" | "connect";
 
@@ -23,25 +23,31 @@ export default function OnboardingPage() {
     business_name: "", gstin: "", phone: "", city: "", state: "",
   });
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
   const [googleConnected, setGoogleConnected] = useState(false);
 
   async function saveProfile() {
     setSaving(true);
+    setError("");
     const { data: { session } } = await supabase.auth.getSession();
-    if (!session) return;
+    if (!session) {
+      setSaving(false);
+      router.push("/auth/login");
+      return;
+    }
     try {
-      await apiRequest("/auth/me", { token: session.access_token }); // verify token
-      // Update user profile via Supabase directly
-      await supabase.from("users").upsert({
-        id: session.user.id,
-        email: session.user.email,
-        ...profile,
+      await apiRequest("/auth/profile", {
+        method: "PUT",
+        token: session.access_token,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(profile),
       });
       setStep("upload");
-    } catch (e) {
-      console.error(e);
+    } catch (e: unknown) {
+      setError(getErrorMessage(e, "Could not save your profile."));
+    } finally {
+      setSaving(false);
     }
-    setSaving(false);
   }
 
   async function connectGoogle() {
@@ -88,6 +94,7 @@ export default function OnboardingPage() {
           <div style={s.stepContent}>
             <h2 style={s.h2}>Your business details</h2>
             <p style={s.desc}>These appear on your invoices. You can change them later in Settings.</p>
+            {error && <div style={s.errorBox}>{error}</div>}
 
             {(["business_name", "phone", "city", "state", "gstin"] as const).map((field) => (
               <div key={field} style={s.field}>
@@ -206,6 +213,7 @@ const s: Record<string, React.CSSProperties> = {
   stepContent:     { display: "flex", flexDirection: "column", gap: 16 },
   h2:              { fontSize: 18, fontWeight: 600, color: "#e8e3da", marginBottom: 0 },
   desc:            { fontSize: 13, color: "#6b6659", lineHeight: 1.6, margin: 0 },
+  errorBox:        { border: "1px solid #f8717133", background: "#f8717114", color: "#fca5a5", borderRadius: 8, padding: "10px 12px", fontSize: 13, lineHeight: 1.5 },
   field:           { display: "flex", flexDirection: "column", gap: 6 },
   label:           { fontSize: 12, color: "#9e9688", fontWeight: 500 },
   input:           { background: "#1c1c1c", border: "1px solid #2a2a2a", borderRadius: 7, padding: "10px 12px", color: "#e8e3da", fontSize: 14, outline: "none" },

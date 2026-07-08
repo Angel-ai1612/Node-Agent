@@ -15,13 +15,14 @@ _client: Groq | None = None
 def get_client() -> Groq:
     global _client
     if not _client:
-        api_key = get_settings().groq_api_key
+        settings = get_settings()
+        api_key = settings.groq_api_key
         if not api_key:
             raise HTTPException(
                 status_code=503,
                 detail="Groq is not configured. Set GROQ_API_KEY before using chat or agent routes.",
             )
-        _client = Groq(api_key=api_key)
+        _client = Groq(api_key=api_key, timeout=settings.request_timeout)
     return _client
 
 def call(prompt: str, max_tokens: int = 1500, temperature: float = 0.1) -> str:

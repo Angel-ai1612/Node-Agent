@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { AppNav } from "@/components/AppNav";
 import { createClient } from "@/lib/supabase";
 import { apiRequest } from "@/lib/api";
 
@@ -40,18 +41,23 @@ export default function ProjectsPage() {
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
       if (!session) { router.push("/auth/login"); return; }
-      setToken(session.access_token);
-      apiRequest<ProjectRow[]>("/projects/", { token: session.access_token })
+      const accessToken = session.access_token;
+      const selectedProjectId = new URLSearchParams(window.location.search).get("projectId");
+      setToken(accessToken);
+      apiRequest<ProjectRow[]>("/projects/", { token: accessToken })
         .then(setProjects)
         .catch((err) => setError(err instanceof Error ? err.message : "Could not load projects."))
         .finally(() => setLoading(false));
+      if (selectedProjectId) {
+        openProject(selectedProjectId, accessToken);
+      }
     });
   }, []);
 
-  async function openProject(id: string) {
+  async function openProject(id: string, authToken = token) {
     try {
       setError("");
-      const detail = await apiRequest<ProjectDetail>(`/projects/${id}`, { token });
+      const detail = await apiRequest<ProjectDetail>(`/projects/${id}`, { token: authToken });
       setSelected(detail);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load project.");
@@ -82,17 +88,7 @@ export default function ProjectsPage() {
 
   return (
     <div style={s.page}>
-      <nav style={s.nav}>
-        <span style={s.wordmark}>Node-Agent</span>
-        <div style={s.navLinks}>
-          <a href="/dashboard" style={s.navLink}>Dashboard</a>
-          <a href="/clients" style={s.navLink}>Clients</a>
-          <a href="/projects" style={{ ...s.navLink, color: "#e8d5b0" }}>Projects</a>
-          <a href="/invoices" style={s.navLink}>Invoices</a>
-          <a href="/chat" style={s.navLink}>Ask</a>
-          <a href="/analytics" style={s.navLink}>Analytics</a>
-        </div>
-      </nav>
+      <AppNav active="projects" />
 
       <main style={s.main}>
         {selected ? (

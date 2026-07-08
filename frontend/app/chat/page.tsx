@@ -2,7 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { AppNav } from "@/components/AppNav";
 import { createClient } from "@/lib/supabase";
+import { getErrorMessage, WS_URL } from "@/lib/api";
 
 interface Message {
   role: "user" | "assistant";
@@ -10,8 +12,6 @@ interface Message {
   sources?: { doc_id: string; doc_type: string; score: number }[];
   streaming?: boolean;
 }
-
-const WS_URL = process.env.NEXT_PUBLIC_WS_URL ?? "ws://localhost:8000";
 
 export default function ChatPage() {
   const router = useRouter();
@@ -54,6 +54,16 @@ export default function ChatPage() {
     const ws = new WebSocket(`${WS_URL}/chat/stream`);
     wsRef.current = ws;
 
+    ws.onerror = () => {
+      setMessages(prev => {
+        const next = [...prev];
+        const last = { ...next[next.length - 1], text: "Connection error. Please try again.", streaming: false };
+        next[next.length - 1] = last;
+        return next;
+      });
+      setLoading(false);
+    };
+
     ws.onopen = () => {
       ws.send(JSON.stringify({
         query: userMsg,
@@ -64,7 +74,20 @@ export default function ChatPage() {
     };
 
     ws.onmessage = (evt) => {
-      const data = JSON.parse(evt.data);
+      let data;
+      try {
+        data = JSON.parse(evt.data);
+      } catch (err: unknown) {
+        setMessages(prev => {
+          const next = [...prev];
+          const last = { ...next[next.length - 1], text: `Error: invalid stream event. ${getErrorMessage(err)}`, streaming: false };
+          next[next.length - 1] = last;
+          return next;
+        });
+        setLoading(false);
+        ws.close();
+        return;
+      }
 
       if (data.type === "token") {
         setMessages(prev => {
@@ -99,15 +122,6 @@ export default function ChatPage() {
       }
     };
 
-    ws.onerror = () => {
-      setMessages(prev => {
-        const next = [...prev];
-        const last = { ...next[next.length - 1], text: "Connection error. Please try again.", streaming: false };
-        next[next.length - 1] = last;
-        return next;
-      });
-      setLoading(false);
-    };
   }
 
   const suggestedQueries = [
@@ -120,17 +134,7 @@ export default function ChatPage() {
 
   return (
     <div style={s.page}>
-      {/* Nav */}
-      <nav style={s.nav}>
-        <span style={s.wordmark}>Node-Agent</span>
-        <div style={s.navLinks}>
-          <a href="/dashboard" style={s.navLink}>Dashboard</a>
-          <a href="/clients" style={s.navLink}>Clients</a>
-          <a href="/projects" style={s.navLink}>Projects</a>
-          <a href="/invoices" style={s.navLink}>Invoices</a>
-          <a href="/chat" style={{ ...s.navLink, color: "#e8d5b0" }}>Ask</a>
-        </div>
-      </nav>
+      <AppNav active="chat" />
 
       <div style={s.layout}>
         {/* Sidebar */}
