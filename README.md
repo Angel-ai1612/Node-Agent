@@ -238,7 +238,7 @@ flowchart TB
     end
 
     subgraph LLM["🌐 LLM · Groq"]
-        J["⚡ Groq API<br/><small>mixtral-8x7b-32768</small>"]
+        J["⚡ Groq API<br/><small>llama-3.3-70b-versatile</small>"]
     end
 
     A -->|Upload| D
@@ -317,7 +317,7 @@ Copy-Item .env.example backend/.env
 # SECRET_KEY=           GROQ_API_KEY=
 # QDRANT_URL=           QDRANT_API_KEY=
 # EMBEDDINGS_SERVICE_URL=http://localhost:8001
-# QDRANT_VECTOR_SIZE=384   GROQ_MODEL=mixtral-8x7b-32768
+# QDRANT_VECTOR_SIZE=384   GROQ_MODEL=llama-3.3-70b-versatile
 
 # Frontend — install & configure
 cd frontend

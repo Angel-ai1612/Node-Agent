@@ -7,7 +7,7 @@ class Settings(BaseSettings):
 
     # Groq (LLM — free tier)
     groq_api_key: str = ""
-    groq_model: str = "mixtral-8x7b-32768"
+    groq_model: str = "llama-3.3-70b-versatile"
     anthropic_api_key: str = ""
 
     # Supabase (DB + Auth + Storage + full-text search)
