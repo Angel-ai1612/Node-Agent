@@ -27,6 +27,7 @@ export default function DashboardPage() {
   const [error, setError] = useState("");
   const [latestIndexedDocId, setLatestIndexedDocId] = useState("");
   const [historyVersion, setHistoryVersion] = useState(0);
+  const [reviewedRun, setReviewedRun] = useState<{ runId: string; status: string } | null>(null);
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
@@ -90,11 +91,12 @@ export default function DashboardPage() {
             key={latestIndexedDocId}
             docId={latestIndexedDocId}
             token={token}
+            reviewedRun={reviewedRun}
             onComplete={() => { fetchDocs(token); setHistoryVersion((version) => version + 1); }}
           />
         )}
 
-        {token && <AgentRunHistory token={token} refreshKey={historyVersion} />}
+        {token && <AgentRunHistory token={token} refreshKey={historyVersion} onRunChanged={(runId, status) => setReviewedRun({ runId, status })} />}
 
         <div style={s.section}>
           <h2 style={s.sectionTitle}>Documents</h2>

@@ -21,7 +21,7 @@ from app.agent.tools.project_tools import create_project_tool, create_deliverabl
 
 logger = logging.getLogger("agent.graph")
 
-def build_tool_executor(db: Client) -> Callable:
+def build_tool_executor(db: Client, *, allow_reviewed: bool = False) -> Callable:
     TOOLS = {
         "create_client":        partial(create_client_tool, db=db),
         "create_project":       partial(create_project_tool, db=db),
@@ -30,7 +30,10 @@ def build_tool_executor(db: Client) -> Callable:
 
     def tool_executor(state: AgentState) -> dict:
         extraction = state.get("extraction")
-        if not extraction or extraction.confidence < 0.4 or extraction.needs_human_review:
+        if not extraction or (
+            not allow_reviewed
+            and (extraction.confidence < 0.4 or extraction.needs_human_review)
+        ):
             return {"tool_calls": list(state.get("tool_calls", []))}
         planned = state.get("planned_tools", [])
         tool_calls = list(state.get("tool_calls", []))
@@ -50,13 +53,16 @@ def build_tool_executor(db: Client) -> Callable:
 
     return tool_executor
 
-def build_graph(db: Client) -> StateGraph:
+def build_graph(db: Client, *, execute_tools: bool = True) -> StateGraph:
     graph = StateGraph(AgentState)
     graph.add_node("classifier",       classifier_node)
     graph.add_node("memory_retriever", memory_retriever_node)
     graph.add_node("extractor",        extractor_node)
     graph.add_node("planner",          planner_node)
-    graph.add_node("tool_executor",    build_tool_executor(db))
+    graph.add_node(
+        "tool_executor",
+        build_tool_executor(db) if execute_tools else lambda _state: {"tool_calls": []},
+    )
     graph.add_node("summariser",       summariser_node)
 
     graph.set_entry_point("classifier")
@@ -68,8 +74,16 @@ def build_graph(db: Client) -> StateGraph:
     graph.add_edge("summariser",       END)
     return graph.compile()
 
-def run_agent(user_id: str, doc_id: str, doc_type: str, raw_text: str, db: Client) -> AgentState:
-    compiled = build_graph(db)
+def run_agent(
+    user_id: str,
+    doc_id: str,
+    doc_type: str,
+    raw_text: str,
+    db: Client,
+    *,
+    execute_tools: bool = True,
+) -> AgentState:
+    compiled = build_graph(db, execute_tools=execute_tools)
     initial: AgentState = {
         "user_id": user_id, "doc_id": doc_id, "doc_type": doc_type, "raw_text": raw_text,
         "doc_intent": None, "doc_summary": None, "retrieved_context": None,

@@ -3,8 +3,9 @@ from __future__ import annotations
 import asyncio, logging, uuid
 from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
-from app.agent.graph import run_agent
+from app.agent.graph import build_tool_executor, run_agent
 from app.agent.schemas import AgentRunResponse
+from app.agent.state import AgentState, ExtractionResult, ToolCall
 from app.database import get_db
 from app.routers.auth import CurrentUser, get_current_user, verify_supabase_token
 from app.services.llm_client import is_llm_configured
@@ -32,21 +33,29 @@ async def trigger_run(doc_id: str, user: Annotated[CurrentUser, Depends(get_curr
     if not doc.get("raw_text"): raise HTTPException(400,"No text")
 
     usage_metadata = {"document_id": doc_id, "doc_type": doc["doc_type"]}
-    record_usage(user.id, "analyze", usage_metadata, db=db)
     record_usage(user.id, "agent_run", usage_metadata, db=db)
 
     run_id = str(uuid.uuid4())
     db.table("agent_runs").insert({"id":run_id,"user_id":user.id,"document_id":doc_id,"status":"running"}).execute()
 
     try:
-        final = await asyncio.to_thread(run_agent, user.id, doc_id, doc["doc_type"], doc["raw_text"], db)
+        final = await asyncio.to_thread(
+            run_agent,
+            user.id,
+            doc_id,
+            doc["doc_type"],
+            doc["raw_text"],
+            db,
+            execute_tools=False,
+        )
         extraction = final.get("extraction")
-        actions = final.get("tool_calls", [])
+        actions: list[ToolCall] = []
+        summary = "Extraction ready. Review the fields before applying any changes."
 
         run_payload = {
-            "status":"completed",
-            "summary":final.get("summary"),
-            "actions_taken":[t.model_dump() for t in actions],
+            "status":"pending_review",
+            "summary":summary,
+            "actions_taken":[],
             "intent": final.get("doc_intent"),
             "extraction": extraction.model_dump() if extraction else None,
             "confidence": extraction.confidence if extraction else 0.0,
@@ -56,15 +65,13 @@ async def trigger_run(doc_id: str, user: Annotated[CurrentUser, Depends(get_curr
 
         return AgentRunResponse(
             run_id=run_id,
-            status="completed",
+            status="pending_review",
             intent=final.get("doc_intent"),
-            summary=final.get("summary"),
+            summary=summary,
             extraction=extraction,
             confidence=extraction.confidence if extraction else 0.0,
             needs_human_review=extraction.needs_human_review if extraction else True,
             actions=actions,
-            client_id=final.get("client_id"),
-            project_id=final.get("project_id"),
         )
     except Exception as e:
         logger.error(f"Agent run failed: {e}", exc_info=True)
@@ -85,6 +92,118 @@ async def get_run(run_id: str, user: Annotated[CurrentUser, Depends(get_current_
     return _serialise_run(r.data)
 
 
+@router.patch("/runs/{run_id}/extraction")
+async def update_extraction(
+    run_id: str,
+    extraction: ExtractionResult,
+    user: Annotated[CurrentUser, Depends(get_current_user)],
+):
+    """Save the user's corrected extraction without writing business records."""
+    db = get_db()
+    run = _get_owned_run(db, run_id, user.id)
+    _require_pending_review(run)
+    db.table("agent_runs").update({
+        "extraction": extraction.model_dump(),
+        "confidence": extraction.confidence,
+        "needs_human_review": extraction.needs_human_review,
+        "summary": "Edited extraction saved. Review the fields, then approve or reject.",
+    }).eq("id", run_id).eq("user_id", user.id).eq("status", "pending_review").execute()
+    return _serialise_run(_get_owned_run(db, run_id, user.id))
+
+
+@router.post("/runs/{run_id}/approve")
+async def approve_run(
+    run_id: str,
+    user: Annotated[CurrentUser, Depends(get_current_user)],
+):
+    """Apply a reviewed extraction through deterministic, user-scoped tools."""
+    db = get_db()
+    run = _get_owned_run(db, run_id, user.id)
+    _require_pending_review(run)
+    try:
+        extraction = ExtractionResult.model_validate(run.get("extraction") or {})
+    except Exception as exc:
+        raise HTTPException(422, f"Saved extraction is invalid: {exc}") from exc
+
+    planned_tools = _reviewed_tool_plan(extraction)
+    if not planned_tools:
+        raise HTTPException(422, "Add a client name or project title before approval")
+
+    document = (
+        db.table("documents")
+        .select("id,doc_type,raw_text")
+        .eq("id", run["document_id"])
+        .eq("user_id", user.id)
+        .single()
+        .execute()
+    ).data
+    if not document:
+        raise HTTPException(404, "Source document not found")
+
+    claimed = db.table("agent_runs").update({"status": "applying", "error": None}).eq(
+        "id", run_id
+    ).eq("user_id", user.id).eq("status", "pending_review").execute()
+    if not claimed.data:
+        raise HTTPException(409, "This review is already being applied or has changed status")
+    state: AgentState = {
+        "user_id": user.id,
+        "doc_id": document["id"],
+        "doc_type": document.get("doc_type") or "unknown",
+        "raw_text": document.get("raw_text") or "",
+        "doc_intent": run.get("intent"),
+        "doc_summary": None,
+        "retrieved_context": None,
+        "extraction": extraction,
+        "planned_tools": planned_tools,
+        "tool_calls": [],
+        "client_id": None,
+        "project_id": None,
+        "invoice_id": None,
+        "summary": None,
+        "error": None,
+    }
+    result = build_tool_executor(db, allow_reviewed=True)(state)
+    actions = result.get("tool_calls", [])
+    failures = [action for action in actions if not action.success]
+    if failures:
+        error = "; ".join(action.error or f"{action.tool} failed" for action in failures)
+        db.table("agent_runs").update({
+            "status": "failed",
+            "actions_taken": [action.model_dump() for action in actions],
+            "error": error[:500],
+        }).eq("id", run_id).eq("user_id", user.id).execute()
+        raise HTTPException(500, f"Could not apply reviewed extraction: {error}")
+
+    summary = _approval_summary(actions)
+    db.table("agent_runs").update({
+        "status": "applied",
+        "summary": summary,
+        "actions_taken": [action.model_dump() for action in actions],
+        "error": None,
+    }).eq("id", run_id).eq("user_id", user.id).eq("status", "applying").execute()
+    response = _serialise_run(_get_owned_run(db, run_id, user.id))
+    response["client_id"] = result.get("client_id")
+    response["project_id"] = result.get("project_id")
+    return response
+
+
+@router.post("/runs/{run_id}/reject")
+async def reject_run(
+    run_id: str,
+    user: Annotated[CurrentUser, Depends(get_current_user)],
+):
+    """Reject a proposed extraction without creating or updating records."""
+    db = get_db()
+    run = _get_owned_run(db, run_id, user.id)
+    _require_pending_review(run)
+    db.table("agent_runs").update({
+        "status": "rejected",
+        "summary": "Extraction rejected. No changes were applied.",
+        "actions_taken": [],
+    }).eq("id", run_id).eq("user_id", user.id).eq("status", "pending_review").execute()
+    return _serialise_run(_get_owned_run(db, run_id, user.id))
+
+
 def _serialise_run(row: dict) -> dict:
     result = dict(row)
     document = result.pop("documents", None) or {}
@@ -93,6 +212,52 @@ def _serialise_run(row: dict) -> dict:
     result["document_filename"] = document.get("filename") if isinstance(document, dict) else None
     result["actions"] = result.get("actions_taken") or []
     return result
+
+
+def _get_owned_run(db, run_id: str, user_id: str) -> dict:
+    try:
+        result = (
+            db.table("agent_runs")
+            .select(RUN_SELECT)
+            .eq("id", run_id)
+            .eq("user_id", user_id)
+            .single()
+            .execute()
+        )
+    except Exception as exc:
+        raise HTTPException(404, "Agent run not found") from exc
+    if not result.data:
+        raise HTTPException(404, "Agent run not found")
+    return result.data
+
+
+def _require_pending_review(run: dict) -> None:
+    if run.get("status") != "pending_review":
+        raise HTTPException(409, f"Run is {run.get('status')}; only pending reviews can be changed")
+
+
+def _reviewed_tool_plan(extraction: ExtractionResult) -> list[str]:
+    tools: list[str] = []
+    if extraction.client and extraction.client.name:
+        tools.append("create_client")
+    if extraction.project and extraction.project.title:
+        tools.append("create_project")
+        if extraction.project.deliverables:
+            tools.append("create_deliverables")
+    return tools
+
+
+def _approval_summary(actions: list[ToolCall]) -> str:
+    labels: list[str] = []
+    for action in actions:
+        if action.tool == "create_deliverables":
+            labels.append(
+                f"{action.output.get('inserted', 0)} deliverables added, "
+                f"{action.output.get('skipped', 0)} reused"
+            )
+        else:
+            labels.append(f"{action.tool.replace('_', ' ')} {action.output.get('action', 'completed')}")
+    return "Reviewed changes applied: " + "; ".join(labels) + "."
 
 @router.websocket("/stream/{run_id}")
 async def stream_run(websocket: WebSocket, run_id: str, token: str = ""):
@@ -113,7 +278,7 @@ async def stream_run(websocket: WebSocket, run_id: str, token: str = ""):
                 await websocket.send_json({"event":"error","message":"Run not found"})
                 break
             await websocket.send_json({"event":"status","status":run["status"]})
-            if run["status"] in ("completed","failed"):
+            if run["status"] in ("pending_review", "applied", "rejected", "failed"):
                 await websocket.send_json({"event":"done","status":run["status"],"summary":run.get("summary")})
                 break
             await asyncio.sleep(1)

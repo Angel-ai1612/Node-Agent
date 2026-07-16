@@ -51,21 +51,37 @@ def create_client_tool(
     }
 
     try:
-        # Try to find existing client by name for this user
-        existing = (
-            db.table("clients")
-            .select("id")
-            .eq("user_id", user_id)
-            .ilike("name", client_data.name)  # case-insensitive match
-            .limit(1)
-            .execute()
-        )
+        existing = None
+        for field, value in (
+            ("email", client_data.email),
+            ("company", client_data.company),
+            ("name", client_data.name),
+        ):
+            if not value or not value.strip():
+                continue
+            candidate = (
+                db.table("clients")
+                .select("id")
+                .eq("user_id", user_id)
+                .ilike(field, value.strip())
+                .limit(1)
+                .execute()
+            )
+            if candidate.data:
+                existing = candidate
+                break
 
-        if existing.data:
+        if existing and existing.data:
             client_id = existing.data[0]["id"]
             # Update with any new info (don't overwrite non-null with null)
             update_payload = {k: v for k, v in payload.items() if v is not None and k != "user_id"}
-            db.table("clients").update(update_payload).eq("id", client_id).execute()
+            (
+                db.table("clients")
+                .update(update_payload)
+                .eq("id", client_id)
+                .eq("user_id", user_id)
+                .execute()
+            )
             action = "updated"
         else:
             result = db.table("clients").insert(payload).execute()

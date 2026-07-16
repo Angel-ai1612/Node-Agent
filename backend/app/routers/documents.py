@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
+from datetime import datetime, timedelta, timezone
 from typing import Annotated
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
@@ -28,6 +29,7 @@ ALLOWED_TYPES = {
     "application/pdf": "pdf",
 }
 MAX_MB = 20
+STALE_PROCESSING_AFTER = timedelta(minutes=15)
 
 
 def _document_type_for_upload(file: UploadFile) -> str | None:
@@ -165,7 +167,49 @@ async def list_documents(user: Annotated[CurrentUser, Depends(get_current_user)]
         )
     except Exception as exc:
         _raise_supabase_error("load documents", exc)
-    return response.data
+    rows = response.data or []
+    _mark_stale_processing_as_failed(rows, user.id, db)
+    return rows
+
+
+def _mark_stale_processing_as_failed(rows: list[dict], user_id: str, db) -> None:
+    cutoff = datetime.now(timezone.utc) - STALE_PROCESSING_AFTER
+    for row in rows:
+        status = row.get("status")
+        if status not in {"pending", "processing"}:
+            continue
+        created_at = row.get("created_at")
+        if not created_at:
+            continue
+        try:
+            created = datetime.fromisoformat(str(created_at).replace("Z", "+00:00"))
+            if created.tzinfo is None:
+                created = created.replace(tzinfo=timezone.utc)
+        except ValueError:
+            continue
+        if created >= cutoff:
+            continue
+
+        try:
+            result = (
+                db.table("documents")
+                .update({"status": "failed"})
+                .eq("id", row["id"])
+                .eq("user_id", user_id)
+                .eq("status", status)
+                .execute()
+            )
+            if result.data:
+                row["status"] = "failed"
+                record_usage(
+                    user_id,
+                    "document_failed",
+                    {"document_id": row["id"], "reason": "stale_processing"},
+                    db=db,
+                )
+                logger.warning("Marked stale document %s as failed", row["id"])
+        except Exception as exc:
+            logger.warning("Could not reconcile stale document %s: %s", row.get("id"), exc)
 
 
 @router.get("/{doc_id}")

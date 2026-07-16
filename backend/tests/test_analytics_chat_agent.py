@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 
 from app.agent.graph import build_tool_executor
 from app.agent.nodes import classifier, extractor, planner
-from app.agent.state import ExtractionResult
+from app.agent.state import ExtractionResult, ToolCall
 from app.config import get_settings
 from app.main import app
 from app.routers import agent as agent_router, analytics, chat
@@ -171,15 +171,19 @@ def test_agent_run_scopes_document_lookup_to_authenticated_user(monkeypatch):
     app.dependency_overrides[get_current_user] = fake_user
     monkeypatch.setattr(agent_router, "get_db", lambda: db)
     monkeypatch.setattr(agent_router, "record_usage", lambda user_id, event_type, *_args, **_kwargs: recorded.append((user_id, event_type)))
-    monkeypatch.setattr(agent_router, "run_agent", lambda *_args: {**_state(ExtractionResult(confidence=0.2, needs_human_review=True)), "doc_intent": "unclear", "summary": "Review required."})
+    call_options = []
+    monkeypatch.setattr(agent_router, "run_agent", lambda *_args, **kwargs: call_options.append(kwargs) or {**_state(ExtractionResult(confidence=0.2, needs_human_review=True)), "doc_intent": "unclear", "summary": "Review required."})
     try:
         response = TestClient(app).post("/agent/run/doc-1")
     finally:
         app.dependency_overrides.clear()
 
     assert response.status_code == 200
+    assert response.json()["status"] == "pending_review"
+    assert response.json()["actions"] == []
     assert ("documents", "user_id", "user-1") in db.filters
-    assert recorded == [("user-1", "analyze"), ("user-1", "agent_run")]
+    assert recorded == [("user-1", "agent_run")]
+    assert call_options == [{"execute_tools": False}]
 
 
 def test_agent_run_rejects_unowned_document(monkeypatch):
@@ -227,3 +231,99 @@ def test_agent_history_endpoints_match_frontend_shape(monkeypatch):
     assert list_response.status_code == detail_response.status_code == 200
     assert list_response.json()[0]["document_filename"] == "brief.txt"
     assert detail_response.json()["actions"][0]["tool"] == "create_client"
+
+
+class ReviewQuery:
+    def __init__(self, db, table):
+        self.db, self.table = db, table
+        self.operation = "select"
+        self.payload = None
+        self.filters = []
+
+    def select(self, *_args, **_kwargs): return self
+    def eq(self, field, value): self.filters.append((field, value)); return self
+    def single(self): return self
+    def update(self, payload): self.operation = "update"; self.payload = payload; return self
+
+    def execute(self):
+        self.db.calls.append((self.table, self.operation, list(self.filters), self.payload))
+        if self.table == "documents":
+            return Result(dict(self.db.document)) if self._matches(self.db.document) else Result(None)
+        if self.table == "agent_runs":
+            if not self._matches(self.db.run): return Result(None)
+            if self.operation == "update": self.db.run.update(self.payload)
+            return Result(dict(self.db.run))
+        return Result([])
+
+    def _matches(self, row):
+        return all(row.get(field) == value for field, value in self.filters)
+
+
+class ReviewDb:
+    def __init__(self):
+        self.calls = []
+        self.document = {"id": "doc-1", "user_id": "user-1", "doc_type": "pdf", "raw_text": "Brief"}
+        self.run = {
+            "id": "run-1", "user_id": "user-1", "document_id": "doc-1", "status": "pending_review",
+            "intent": "new_project", "summary": "Ready", "confidence": 0.3, "needs_human_review": True,
+            "extraction": {"client": {"name": "Mira"}, "project": {"title": "Website", "deliverables": []}, "confidence": 0.3, "needs_human_review": True},
+            "actions_taken": [], "error": None, "created_at": "2026-07-16T10:00:00+00:00", "documents": {"filename": "brief.pdf"},
+        }
+
+    def table(self, name): return ReviewQuery(self, name)
+
+
+def test_reviewed_run_can_be_edited_then_approved(monkeypatch):
+    db = ReviewDb()
+    executor_options = []
+
+    def fake_executor(_db, **kwargs):
+        executor_options.append(kwargs)
+        return lambda _state: {
+            "client_id": "client-1", "project_id": "project-1",
+            "tool_calls": [ToolCall(tool="create_client", input={}, output={"client_id": "client-1", "action": "updated"}, success=True)],
+        }
+
+    app.dependency_overrides[get_current_user] = fake_user
+    monkeypatch.setattr(agent_router, "get_db", lambda: db)
+    monkeypatch.setattr(agent_router, "build_tool_executor", fake_executor)
+    try:
+        patch_response = TestClient(app).patch("/agent/runs/run-1/extraction", json={
+            "client": {"name": "Mira Edited"}, "project": {"title": "Website"},
+            "confidence": 0.3, "needs_human_review": False,
+        })
+        approve_response = TestClient(app).post("/agent/runs/run-1/approve")
+    finally:
+        app.dependency_overrides.clear()
+
+    assert patch_response.status_code == 200
+    assert patch_response.json()["extraction"]["client"]["name"] == "Mira Edited"
+    assert approve_response.status_code == 200
+    assert approve_response.json()["status"] == "applied"
+    assert approve_response.json()["client_id"] == "client-1"
+    assert executor_options == [{"allow_reviewed": True}]
+    assert ("agent_runs", "id", "run-1") in [
+        (table, field, value)
+        for table, _operation, filters, _payload in db.calls
+        for field, value in filters
+    ]
+    assert ("agent_runs", "user_id", "user-1") in [
+        (table, field, value)
+        for table, _operation, filters, _payload in db.calls
+        for field, value in filters
+    ]
+
+
+def test_reject_review_performs_no_tool_execution(monkeypatch):
+    db = ReviewDb()
+    app.dependency_overrides[get_current_user] = fake_user
+    monkeypatch.setattr(agent_router, "get_db", lambda: db)
+    monkeypatch.setattr(agent_router, "build_tool_executor", lambda *_args, **_kwargs: pytest.fail("tools must not run on reject"))
+    try:
+        response = TestClient(app).post("/agent/runs/run-1/reject")
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "rejected"
+    assert response.json()["actions"] == []

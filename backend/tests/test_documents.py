@@ -1,5 +1,6 @@
 from fastapi.testclient import TestClient
 from fastapi import HTTPException
+from datetime import datetime, timedelta, timezone
 
 from app.main import app
 from app.routers.auth import CurrentUser, get_current_user
@@ -229,3 +230,25 @@ def test_background_ingestion_does_not_mark_indexed_when_vector_store_fails(monk
     assert updates[-1][2]["status"] == "failed"
     assert not any(call[2].get("status") == "indexed" for call in updates)
     assert "Qdrant is not configured" in get_progress("doc-qdrant-fails").message
+
+
+def test_stale_processing_document_is_user_scoped_and_marked_failed(monkeypatch):
+    fake_db = FakeDb()
+    recorded = []
+    row = {
+        "id": "doc-stale",
+        "status": "processing",
+        "created_at": (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat(),
+    }
+    monkeypatch.setattr(
+        documents,
+        "record_usage",
+        lambda user_id, event_type, metadata, **_kwargs: recorded.append((user_id, event_type, metadata)),
+    )
+
+    documents._mark_stale_processing_as_failed([row], "user-1", fake_db)
+
+    assert row["status"] == "failed"
+    update = next(call for call in fake_db.calls if call[0] == "documents" and call[1] == "update")
+    assert update[2] == {"status": "failed"}
+    assert recorded == [("user-1", "document_failed", {"document_id": "doc-stale", "reason": "stale_processing"})]

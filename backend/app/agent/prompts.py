@@ -124,7 +124,7 @@ Extraction:
 
 Write a single short paragraph (2-3 sentences max) in plain English summarising:
 1. What was found in the document
-2. What records were created
+2. What records were created, updated, reused, or skipped based on each action's output
 3. Any flags or items needing attention
 
 Tone: direct, no fluff. Write as if you're a smart assistant reporting to your boss.
