@@ -17,6 +17,7 @@ from app.services.whatsapp_service import (
     build_whatsapp_link,
     build_invoice_followup_message,
     build_project_kickoff_message,
+    normalize_indian_phone,
 )
 
 logger = logging.getLogger("agent.tools.whatsapp")
@@ -42,20 +43,29 @@ def build_whatsapp_links_tool(state: AgentState, db: Client) -> tuple[dict, Tool
             success=True,
         )
 
-    phone = client.phone.replace("+", "").replace(" ", "").replace("-", "")
+    phone = normalize_indian_phone(client.phone)
+    if not phone:
+        return {}, ToolCall(
+            tool="build_whatsapp_links",
+            input={},
+            output={"skipped": True, "reason": "Client phone number is not a valid Indian mobile number"},
+            success=True,
+        )
     links = {}
 
     # Invoice follow-up link (if we have an invoice)
     invoice_id = state.get("invoice_id")
     if invoice_id:
         try:
-            inv = db.table("invoices").select("invoice_number, total, due_date, razorpay_link").eq("id", invoice_id).single().execute().data
+            inv = db.table("invoices").select("invoice_number,total,due_date").eq(
+                "id", invoice_id
+            ).eq("user_id", state["user_id"]).single().execute().data
             message = build_invoice_followup_message(
                 client_name=client.name,
                 invoice_number=inv["invoice_number"],
                 amount=float(inv["total"]),
+                project_title=project.title if project else None,
                 due_date=inv.get("due_date"),
-                razorpay_link=inv.get("razorpay_link"),
             )
             links["invoice_followup"] = build_whatsapp_link(phone, message)
         except Exception as e:

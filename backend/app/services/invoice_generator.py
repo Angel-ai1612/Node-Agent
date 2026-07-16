@@ -17,6 +17,7 @@ import io
 from dataclasses import dataclass
 from datetime import date
 from typing import Optional
+from xml.sax.saxutils import escape
 
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
@@ -135,8 +136,8 @@ def _build_header(data: InvoiceData, styles) -> list:
     biz = data.business
 
     header_data = [[
-        Paragraph(biz.name, styles["biz_name"]),
-        Paragraph("TAX INVOICE", styles["invoice_label"]),
+        Paragraph(escape(biz.name), styles["biz_name"]),
+        Paragraph("TAX INVOICE" if data.gst_rate > 0 else "INVOICE", styles["invoice_label"]),
     ]]
     header_table = Table(header_data, colWidths=[100*mm, 75*mm])
     header_table.setStyle(TableStyle([
@@ -155,7 +156,8 @@ def _build_header(data: InvoiceData, styles) -> list:
     if biz.phone:
         biz_lines.append(biz.phone)
 
-    biz_detail = Paragraph("<br/>".join(biz_lines), styles["small_muted"])
+    biz_lines = [line for line in biz_lines if line and line.strip(" ,-â€“")]
+    biz_detail = Paragraph("<br/>".join(escape(line) for line in biz_lines), styles["small_muted"])
 
     inv_lines = [
         f"<b>Invoice No:</b> {data.invoice_number}",
@@ -185,13 +187,13 @@ def _build_parties(data: InvoiceData, styles) -> list:
     client = data.client
 
     bill_to_lines = ["<b>Bill To</b>"]
-    bill_to_lines.append(client.name)
+    bill_to_lines.append(escape(client.name))
     if client.company:
-        bill_to_lines.append(client.company)
+        bill_to_lines.append(escape(client.company))
     if client.address:
-        bill_to_lines.append(client.address)
+        bill_to_lines.append(escape(client.address))
     if client.state:
-        bill_to_lines.append(f"State: {client.state}")
+        bill_to_lines.append(f"State: {escape(client.state)}")
     if client.gstin:
         bill_to_lines.append(f"GSTIN: {client.gstin}")
 
@@ -261,7 +263,9 @@ def _build_totals(data: InvoiceData, styles) -> list:
         ["Subtotal", f"₹{subtotal:,.2f}"],
     ]
 
-    if data.is_interstate:
+    if data.gst_rate <= 0:
+        pass
+    elif data.is_interstate:
         rows.append([f"IGST @ {data.gst_rate}%", f"₹{gst_amount:,.2f}"])
     else:
         half = round(gst_amount / 2, 2)
@@ -294,7 +298,8 @@ def _build_footer(data: InvoiceData, styles) -> list:
     ]
 
     if data.notes:
-        elements.append(Paragraph(f"<b>Notes:</b> {data.notes}", styles["small_muted"]))
+        safe_notes = escape(data.notes).replace("\n", "<br/>")
+        elements.append(Paragraph(f"<b>Notes:</b> {safe_notes}", styles["small_muted"]))
         elements.append(Spacer(1, 3*mm))
 
     elements.append(Paragraph(

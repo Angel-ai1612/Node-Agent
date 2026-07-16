@@ -46,7 +46,12 @@ def create_client_tool(
         "phone": client_data.phone,
         "email": client_data.email,
         "notes": " | ".join(
-            part for part in (client_data.address, client_data.gst_details) if part
+            part
+            for part in (
+                f"Address: {client_data.address}" if client_data.address else None,
+                f"GSTIN: {client_data.gst_details}" if client_data.gst_details else None,
+            )
+            if part
         ) or None,
     }
 

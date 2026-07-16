@@ -12,6 +12,7 @@ interface Extraction {
   raw_notes?: string | null;
 }
 interface Action { tool: string; success: boolean; output?: Record<string, unknown>; error?: string | null; }
+interface InvoiceDraftSummary { id: string; invoice_number: string; total: number; currency?: string; gst_warning?: string | null; draft_action?: string; }
 interface AgentRun {
   id: string;
   document_filename?: string | null;
@@ -80,6 +81,7 @@ function RunDetails({ run, token, onChanged }: { run: AgentRun; token: string; o
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [invoiceDraft, setInvoiceDraft] = useState<InvoiceDraftSummary | null>(null);
 
   useEffect(() => setDraft(extractionToDraft(run.extraction)), [run.id, run.extraction]);
 
@@ -103,6 +105,19 @@ function RunDetails({ run, token, onChanged }: { run: AgentRun; token: string; o
       onChanged(updated);
     } catch (err: unknown) {
       setError(getErrorMessage(err, `Could not ${action} this run.`));
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function draftInvoice() {
+    setBusy("invoice"); setError(""); setMessage("");
+    try {
+      const invoice = await apiRequest<InvoiceDraftSummary>(`/agent/runs/${run.id}/draft-invoice`, { method: "POST", token });
+      setInvoiceDraft(invoice);
+      setMessage(invoice.draft_action === "reused" ? "Existing project draft reopened." : "Invoice draft created. Review it before sending.");
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, "Invoice generation failed."));
     } finally {
       setBusy("");
     }
@@ -140,6 +155,15 @@ function RunDetails({ run, token, onChanged }: { run: AgentRun; token: string; o
       {(project?.deliverables?.length || 0) > 0 && <div style={s.block}><span style={s.label}>Deliverables</span><ul style={s.items}>{project!.deliverables!.map((item, index) => <li key={`${item.title}-${index}`}>{item.title}{item.due_date ? ` · ${item.due_date}` : ""}</li>)}</ul></div>}
     </>}
     <div style={s.block}><span style={s.label}>Actions</span><div style={s.actions}>{(run.actions || []).length ? run.actions!.map((action, index) => <span key={`${action.tool}-${index}`} style={{ ...s.action, color: action.success ? "#4ade80" : "#f87171" }}>{historyActionLabel(action)}</span>) : <span style={s.muted}>No writes performed.</span>}</div></div>
+    {run.status === "applied" && <div style={s.invoiceBox}>
+      <div><span style={s.label}>Invoice</span><div style={s.value}>Create an editable draft from this approved project. It will not be marked sent.</div></div>
+      <button style={s.approveButton} disabled={Boolean(busy)} onClick={draftInvoice}>{busy === "invoice" ? "Drafting..." : invoiceDraft ? "Refresh draft" : "Draft invoice"}</button>
+      {invoiceDraft && <div style={s.invoiceResult}>
+        <strong>{invoiceDraft.invoice_number}</strong><span>{invoiceDraft.currency || "INR"} {Number(invoiceDraft.total).toLocaleString("en-IN")}</span>
+        {invoiceDraft.gst_warning && <span style={s.warning}>{invoiceDraft.gst_warning}</span>}
+        <a href={`/invoices?invoiceId=${encodeURIComponent(invoiceDraft.id)}`} style={s.link}>Review invoice →</a>
+      </div>}
+    </div>}
     {run.summary && <p style={s.summary}>{run.summary}</p>}
     {message && <p style={s.success}>{message}</p>}
     {(error || run.error) && <p style={s.error}>{error || run.error}</p>}
@@ -206,6 +230,7 @@ const s: Record<string, React.CSSProperties> = {
   details: { marginTop: 12, border: "1px solid #2a2a2a", borderRadius: 10, background: "#101010", padding: 16 }, detailHeader: { display: "flex", justifyContent: "space-between", color: "#b5afa5", fontSize: 12, marginBottom: 14 }, grid: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }, formGrid: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 10 },
   notice: { color: "#c7b98f", background: "#1d1a12", border: "1px solid #4b4124", borderRadius: 6, padding: "9px 11px", fontSize: 12, lineHeight: 1.5, marginBottom: 12 }, field: { display: "block", marginTop: 8 }, label: { display: "block", color: "#6b6659", fontSize: 10, fontFamily: "monospace", textTransform: "uppercase", marginBottom: 4 }, input: { width: "100%", boxSizing: "border-box", border: "1px solid #343434", borderRadius: 5, background: "#151515", color: "#e8e3da", padding: "8px 9px", fontSize: 12 }, textarea: { width: "100%", minHeight: 62, boxSizing: "border-box", resize: "vertical", border: "1px solid #343434", borderRadius: 5, background: "#151515", color: "#e8e3da", padding: "8px 9px", fontSize: 12, lineHeight: 1.5 },
   preview: { border: "1px dashed #4b4124", borderRadius: 6, color: "#b5afa5", padding: 10, marginTop: 12, fontSize: 12, lineHeight: 1.6 }, reviewButtons: { display: "flex", gap: 8, flexWrap: "wrap", marginTop: 12 }, secondaryButton: { border: "1px solid #3b3b3b", borderRadius: 6, background: "#1b1b1b", color: "#e8e3da", padding: "7px 12px", cursor: "pointer" }, approveButton: { border: 0, borderRadius: 6, background: "#e8d5b0", color: "#17130d", padding: "7px 12px", cursor: "pointer", fontWeight: 700 }, rejectButton: { border: "1px solid #7f1d1d", borderRadius: 6, background: "transparent", color: "#fca5a5", padding: "7px 12px", cursor: "pointer" },
+  invoiceBox: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap", marginTop: 14, padding: 12, border: "1px solid #3b3425", borderRadius: 7, background: "#17150f" }, invoiceResult: { width: "100%", display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", color: "#d5d0c7", fontSize: 12 }, warning: { width: "100%", color: "#fbbf24", lineHeight: 1.5 }, link: { color: "#e8d5b0", textDecoration: "none", fontWeight: 600 },
   value: { color: "#d5d0c7", fontSize: 12 }, block: { marginTop: 14 }, items: { color: "#b5afa5", fontSize: 12, margin: "5px 0 0", paddingLeft: 18, lineHeight: 1.6 }, actions: { display: "flex", gap: 6, flexWrap: "wrap" }, action: { border: "1px solid #2a2a2a", borderRadius: 4, padding: "2px 6px", fontSize: 10, fontFamily: "monospace" },
   summary: { color: "#b5afa5", fontSize: 12, lineHeight: 1.55, margin: "14px 0 0" }, success: { color: "#4ade80", fontSize: 12 }, muted: { color: "#6b6659", fontSize: 12 }, error: { color: "#f87171", fontSize: 12, lineHeight: 1.5 },
 };

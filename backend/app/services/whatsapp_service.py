@@ -1,40 +1,33 @@
-"""
-WhatsApp service.
-
-Builds wa.me deep links — zero API cost, no Meta approval required.
-The agent generates a message; the frontend renders a tappable link
-that opens WhatsApp with the message pre-filled.
-"""
+"""Build safe WhatsApp deep links; this module never sends messages."""
 
 from __future__ import annotations
 
+import re
 import urllib.parse
 from dataclasses import dataclass
 
 
 @dataclass
 class WhatsAppMessage:
-    phone: str           # E.164 without + (e.g. 919876543210)
-    message: str         # Pre-filled message text
+    phone: str
+    message: str
+
+
+def normalize_indian_phone(phone: str | None) -> str | None:
+    """Return a conservative Indian E.164 number without ``+``, or None."""
+    digits = re.sub(r"\D", "", phone or "")
+    if digits.startswith("00"):
+        digits = digits[2:]
+    if len(digits) == 11 and digits.startswith("0"):
+        digits = digits[1:]
+    if len(digits) == 10 and digits[0] in "6789":
+        return f"91{digits}"
+    if len(digits) == 12 and digits.startswith("91") and digits[2] in "6789":
+        return digits
+    return None
 
 
 def build_whatsapp_link(phone: str, message: str) -> str:
-    """
-    Build a wa.me deep link.
-
-    Args:
-        phone: Phone number in E.164 format without + (e.g. 919876543210)
-        message: Message text to pre-fill in WhatsApp compose box.
-
-    Returns:
-        Full wa.me URL ready to render as a button/link.
-
-    Example:
-        >>> build_whatsapp_link("919876543210", "Hi Rohan, please find invoice...")
-        "https://wa.me/919876543210?text=Hi%20Rohan%2C%20please%20find%20invoice..."
-    """
-    # Strip any + or spaces just in case
-    phone = phone.replace("+", "").replace(" ", "").replace("-", "")
     encoded = urllib.parse.quote(message, safe="")
     return f"https://wa.me/{phone}?text={encoded}"
 
@@ -43,23 +36,22 @@ def build_invoice_followup_message(
     client_name: str,
     invoice_number: str,
     amount: float,
+    project_title: str | None = None,
     due_date: str | None = None,
-    razorpay_link: str | None = None,
 ) -> str:
-    """
-    Generate a professional follow-up message for invoice delivery.
-    Keeps it short — WhatsApp messages should be conversational.
-    """
+    first_name = (client_name or "there").split()[0]
+    description = f" for {project_title}" if project_title else ""
     lines = [
-        f"Hi {client_name.split()[0]},",  # first name only
+        f"Hi {first_name},",
         "",
-        f"Please find the invoice {invoice_number} for ₹{amount:,.0f} attached.",
+        f"I've prepared invoice {invoice_number}{description}. The amount due is INR {amount:,.2f}.",
     ]
     if due_date:
         lines.append(f"Payment due: {due_date}.")
-    if razorpay_link:
-        lines.append(f"Pay online: {razorpay_link}")
-    lines.extend(["", "Let me know if you have any questions. Thank you!"])
+    lines.extend([
+        "",
+        "Please review it when convenient. Let me know if you have any questions. Thank you!",
+    ])
     return "\n".join(lines)
 
 
@@ -69,21 +61,12 @@ def build_project_kickoff_message(
     deliverables: list[str],
     start_date: str | None = None,
 ) -> str:
-    """
-    Generate a project kickoff confirmation message.
-    """
-    lines = [
-        f"Hi {client_name.split()[0]},",
-        "",
-        f"Excited to get started on {project_title}!",
-    ]
+    first_name = (client_name or "there").split()[0]
+    lines = [f"Hi {first_name},", "", f"Excited to get started on {project_title}!"]
     if deliverables:
-        lines.append("")
-        lines.append("Here's what we'll deliver:")
-        for d in deliverables[:5]:  # cap at 5 to keep message readable
-            lines.append(f"• {d}")
+        lines.extend(["", "Here's what we'll deliver:"])
+        lines.extend(f"- {item}" for item in deliverables[:5])
     if start_date:
-        lines.append("")
-        lines.append(f"Kicking off: {start_date}")
+        lines.extend(["", f"Kicking off: {start_date}"])
     lines.extend(["", "Will keep you posted. Looking forward to working with you!"])
     return "\n".join(lines)

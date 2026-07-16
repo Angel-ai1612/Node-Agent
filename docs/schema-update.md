@@ -32,3 +32,21 @@ commit;
 ```
 
 After it succeeds, restart the backend and verify `GET /usage/summary` with an authenticated request.
+
+## Invoice PDF Storage (manual dashboard step)
+
+Invoice drafts and WhatsApp previews use the existing database schema and need no new SQL migration.
+PDF upload requires a private Supabase Storage bucket:
+
+1. Open Supabase Dashboard → Storage.
+2. Create a bucket named exactly `invoices`.
+3. Keep **Public bucket** disabled. The backend service role uploads files and returns one-hour signed links.
+4. Restart the backend, open an invoice draft, and click **Generate PDF**.
+
+Until this bucket exists, the API intentionally returns:
+
+```text
+PDF generation failed: Supabase Storage bucket 'invoices' is missing. Create it, then retry.
+```
+
+No database migration is required for this bucket setup.

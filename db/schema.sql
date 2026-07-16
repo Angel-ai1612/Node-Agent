@@ -67,13 +67,13 @@ CREATE TABLE IF NOT EXISTS invoices (
   client_id       UUID REFERENCES clients(id),
   project_id      UUID REFERENCES projects(id),
   invoice_number  TEXT UNIQUE NOT NULL,
-  status          TEXT DEFAULT 'draft',  -- draft | sent | paid | overdue
+  status          TEXT DEFAULT 'draft',  -- draft | sent | paid | cancelled | overdue
   subtotal        DECIMAL(10,2),
   gst_rate        DECIMAL(5,2) DEFAULT 18.00,
   gst_amount      DECIMAL(10,2),
   total           DECIMAL(10,2),
   due_date        DATE,
-  pdf_url         TEXT,
+  pdf_url         TEXT,  -- private Storage object path; legacy rows may contain a URL
   razorpay_link   TEXT,
   created_at      TIMESTAMPTZ DEFAULT now()
 );

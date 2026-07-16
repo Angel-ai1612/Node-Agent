@@ -9,6 +9,7 @@ from app.agent.state import AgentState, ExtractionResult, ToolCall
 from app.database import get_db
 from app.routers.auth import CurrentUser, get_current_user, verify_supabase_token
 from app.services.llm_client import is_llm_configured
+from app.services.invoice_service import InvoiceServiceError, draft_invoice_for_run
 from app.services.usage import record_usage
 
 logger = logging.getLogger("routers.agent")
@@ -202,6 +203,23 @@ async def reject_run(
         "actions_taken": [],
     }).eq("id", run_id).eq("user_id", user.id).eq("status", "pending_review").execute()
     return _serialise_run(_get_owned_run(db, run_id, user.id))
+
+
+@router.post("/runs/{run_id}/draft-invoice")
+async def draft_invoice(
+    run_id: str,
+    user: Annotated[CurrentUser, Depends(get_current_user)],
+):
+    """Create an editable invoice draft only from an applied review."""
+    db = get_db()
+    run = _get_owned_run(db, run_id, user.id)
+    try:
+        return draft_invoice_for_run(db, user.id, run)
+    except InvoiceServiceError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
+    except Exception as exc:
+        logger.exception("Invoice draft failed for user-scoped run %s", run_id)
+        raise HTTPException(503, "Invoice generation failed. Please review the approved extraction and retry.") from exc
 
 
 def _serialise_run(row: dict) -> dict:
