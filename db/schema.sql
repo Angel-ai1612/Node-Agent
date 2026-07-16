@@ -180,20 +180,28 @@ ALTER TABLE users
 CREATE INDEX IF NOT EXISTS users_subscription_id_idx ON users(subscription_id);
 
 -- Phase 1.5 usage tracking
-CREATE TABLE IF NOT EXISTS usage_events (
+CREATE TABLE IF NOT EXISTS public.usage_events (
   id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  user_id     UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  event_type  TEXT NOT NULL CHECK (event_type IN (
-    'upload', 'analyze', 'ask', 'agent_run', 'document_indexed', 'document_failed'
-  )),
+  user_id     UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  event_type  TEXT NOT NULL,
   metadata    JSONB NOT NULL DEFAULT '{}'::jsonb,
   created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+ALTER TABLE public.usage_events
+  DROP CONSTRAINT IF EXISTS usage_events_event_type_check;
+
+ALTER TABLE public.usage_events
+  ADD CONSTRAINT usage_events_event_type_check CHECK (event_type IN (
+    'upload', 'analyze', 'ask', 'agent_run', 'document_indexed', 'document_failed',
+    'review_approved', 'invoice_drafted', 'invoice_pdf_generated',
+    'whatsapp_link_generated'
+  ));
+
 CREATE INDEX IF NOT EXISTS idx_usage_events_user_created
-  ON usage_events(user_id, created_at DESC);
+  ON public.usage_events(user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_usage_events_user_type_created
-  ON usage_events(user_id, event_type, created_at DESC);
+  ON public.usage_events(user_id, event_type, created_at DESC);
 
 -- Phase 2 agent run detail used by the review UI and run history.
 ALTER TABLE agent_runs

@@ -19,6 +19,10 @@ VALID_EVENT_TYPES = {
     "agent_run",
     "document_indexed",
     "document_failed",
+    "review_approved",
+    "invoice_drafted",
+    "invoice_pdf_generated",
+    "whatsapp_link_generated",
 }
 
 SUMMARY_KEYS = {
@@ -28,6 +32,10 @@ SUMMARY_KEYS = {
     "agent_run": "agent_runs",
     "document_indexed": "indexed_documents",
     "document_failed": "failed_documents",
+    "review_approved": "review_approvals",
+    "invoice_drafted": "invoice_drafts",
+    "invoice_pdf_generated": "invoice_pdfs",
+    "whatsapp_link_generated": "whatsapp_links",
 }
 
 
@@ -56,12 +64,12 @@ def record_usage(
         return False
 
 
-def empty_usage_summary() -> dict[str, dict[str, int]]:
+def empty_usage_summary() -> dict[str, Any]:
     empty = {key: 0 for key in SUMMARY_KEYS.values()}
-    return {"today": dict(empty), "month": dict(empty)}
+    return {"today": dict(empty), "month": dict(empty), "last_activity": None}
 
 
-def get_usage_summary(user_id: str, *, db=None) -> dict[str, dict[str, int]]:
+def get_usage_summary(user_id: str, *, db=None) -> dict[str, Any]:
     """Count the current user's events for UTC today and calendar month."""
     now = datetime.now(timezone.utc)
     today_prefix = now.date().isoformat()
@@ -71,9 +79,19 @@ def get_usage_summary(user_id: str, *, db=None) -> dict[str, dict[str, int]]:
         client = db or get_db()
         rows = (
             client.table("usage_events")
-            .select("event_type,created_at")
+            .select("event_type,metadata,created_at")
             .eq("user_id", user_id)
             .gte("created_at", month_start)
+            .execute()
+            .data
+            or []
+        )
+        last_activity_rows = (
+            client.table("usage_events")
+            .select("event_type,metadata,created_at")
+            .eq("user_id", user_id)
+            .order("created_at", desc=True)
+            .limit(1)
             .execute()
             .data
             or []
@@ -93,4 +111,11 @@ def get_usage_summary(user_id: str, *, db=None) -> dict[str, dict[str, int]]:
         summary["month"][key] += 1
         if str(row.get("created_at", "")).startswith(today_prefix):
             summary["today"][key] += 1
+    if last_activity_rows:
+        latest = last_activity_rows[0]
+        summary["last_activity"] = {
+            "event_type": latest.get("event_type"),
+            "created_at": latest.get("created_at"),
+            "metadata": latest.get("metadata") or {},
+        }
     return summary

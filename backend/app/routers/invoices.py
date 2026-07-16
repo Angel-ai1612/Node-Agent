@@ -25,6 +25,7 @@ from app.services.whatsapp_service import (
     build_whatsapp_link,
     normalize_indian_phone,
 )
+from app.services.usage import record_usage
 
 logger = logging.getLogger("routers.invoices")
 router = APIRouter()
@@ -114,8 +115,9 @@ async def invoice_whatsapp_link(
     invoice_id: str,
     user: Annotated[CurrentUser, Depends(get_current_user)],
 ):
+    db = get_db()
     try:
-        invoice = fetch_invoice_detail(get_db(), user.id, invoice_id)
+        invoice = fetch_invoice_detail(db, user.id, invoice_id)
     except InvoiceServiceError as exc:
         raise HTTPException(exc.status_code, str(exc)) from exc
     client = invoice.get("clients") or {}
@@ -129,9 +131,17 @@ async def invoice_whatsapp_link(
     phone = normalize_indian_phone(client.get("phone"))
     masked = f"********{phone[-4:]}" if phone else "missing"
     logger.info("Generated WhatsApp preview for invoice %s phone=%s", invoice_id, masked)
+    url = build_whatsapp_link(phone, message) if phone else None
+    if url:
+        record_usage(
+            user.id,
+            "whatsapp_link_generated",
+            {"invoice_id": invoice_id},
+            db=db,
+        )
     return {
         "message": message,
-        "url": build_whatsapp_link(phone, message) if phone else None,
+        "url": url,
         "phone_available": bool(phone),
     }
 
@@ -141,8 +151,16 @@ async def create_invoice_pdf(
     invoice_id: str,
     user: Annotated[CurrentUser, Depends(get_current_user)],
 ):
+    db = get_db()
     try:
-        return generate_and_store_pdf(get_db(), user.id, invoice_id)
+        result = generate_and_store_pdf(db, user.id, invoice_id)
+        record_usage(
+            user.id,
+            "invoice_pdf_generated",
+            {"invoice_id": invoice_id},
+            db=db,
+        )
+        return result
     except InvoiceServiceError as exc:
         raise HTTPException(exc.status_code, str(exc)) from exc
     except Exception as exc:

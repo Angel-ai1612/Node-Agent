@@ -30,16 +30,39 @@ async def summary(user: Annotated[CurrentUser, Depends(get_current_user)]):
         first_of_month = date.today().replace(day=1).isoformat()
         projects = db.table("projects").select("id, status", count="exact").eq("user_id", uid).execute()
         project_ids = [row["id"] for row in (projects.data or [])]
-        pending_deliverables = 0
+        deliverable_rows: list[dict] = []
         if project_ids:
-            pending_deliverables = db.table("deliverables").select("id", count="exact").in_("project_id", project_ids).eq("status", "pending").execute().count or 0
+            deliverable_rows = (
+                db.table("deliverables")
+                .select("id,status", count="exact")
+                .in_("project_id", project_ids)
+                .execute()
+                .data
+                or []
+            )
+        pending_deliverables = sum(
+            1 for row in deliverable_rows if row.get("status") == "pending"
+        )
 
         documents = db.table("documents").select("status").eq("user_id", uid).execute().data or []
         clients = db.table("clients").select("id", count="exact").eq("user_id", uid).execute()
         invoices = db.table("invoices").select("id,status,total,created_at", count="exact").eq("user_id", uid).execute()
         invoice_rows = invoices.data or []
-        paid_rows = [row for row in invoice_rows if row.get("status") == "paid"]
-        outstanding = sum(float(row.get("total") or 0) for row in invoice_rows if row.get("status") in {"sent", "overdue"})
+        rows_by_status = {
+            status: [row for row in invoice_rows if row.get("status") == status]
+            for status in ("draft", "sent", "paid", "overdue", "cancelled")
+        }
+        paid_rows = rows_by_status["paid"]
+        outstanding = sum(
+            float(row.get("total") or 0)
+            for row in invoice_rows
+            if row.get("status") in {"sent", "overdue"}
+        )
+        pending_total = sum(
+            float(row.get("total") or 0)
+            for row in invoice_rows
+            if row.get("status") in {"draft", "sent", "overdue"}
+        )
         collected = sum(
             float(row.get("total") or 0)
             for row in paid_rows
@@ -106,8 +129,13 @@ async def summary(user: Annotated[CurrentUser, Depends(get_current_user)]):
             "indexed_documents": sum(1 for row in documents if row.get("status") == "indexed"),
             "failed_documents": sum(1 for row in documents if row.get("status") == "failed"),
             "total_projects": projects.count or 0,
+            "total_deliverables": len(deliverable_rows),
             "total_invoices": invoices.count or 0,
+            "draft_invoices": len(rows_by_status["draft"]),
+            "sent_invoices": len(rows_by_status["sent"]),
+            "paid_invoices": len(paid_rows),
             "revenue_total": revenue_total,
+            "pending_total": pending_total,
             "ask_queries_today": usage["asks"],
             "uploads_today": usage["uploads"],
             "agent_runs_today": usage["agent_runs"],

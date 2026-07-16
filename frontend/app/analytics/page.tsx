@@ -16,6 +16,14 @@ interface Summary {
   total_documents: number;
   indexed_documents: number;
   failed_documents: number;
+  total_projects: number;
+  total_deliverables: number;
+  total_invoices: number;
+  draft_invoices: number;
+  sent_invoices: number;
+  paid_invoices: number;
+  revenue_total: number;
+  pending_total: number;
   ask_queries_today: number;
   uploads_today: number;
   agent_runs_today: number;
@@ -52,6 +60,7 @@ export default function AnalyticsPage() {
   const [revenue, setRevenue] = useState<MonthRevenue[]>([]);
   const [clients, setClients] = useState<ClientRow[]>([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -59,22 +68,30 @@ export default function AnalyticsPage() {
       if (!session) { router.push("/auth/login"); return; }
       const tok = session.access_token;
       setToken(tok);
-      try {
-        const [sum, rev, cli] = await Promise.all([
-          apiRequest<Summary>("/analytics/summary", { token: tok }),
-          apiRequest<MonthRevenue[]>("/analytics/revenue", { token: tok }),
-          apiRequest<ClientRow[]>("/analytics/clients", { token: tok }),
-        ]);
-        setSummary(sum);
-        setRevenue(rev);
-        setClients(cli);
-      } catch (err) {
-        setError(err instanceof Error ? err.message : "Could not load analytics.");
-      } finally {
-        setLoading(false);
-      }
+      await loadAnalytics(tok, true);
     });
   }, []);
+
+  async function loadAnalytics(tok: string, initial = false) {
+    if (initial) setLoading(true);
+    else setRefreshing(true);
+    setError("");
+    try {
+      const [sum, rev, cli] = await Promise.all([
+        apiRequest<Summary>("/analytics/summary", { token: tok }),
+        apiRequest<MonthRevenue[]>("/analytics/revenue", { token: tok }),
+        apiRequest<ClientRow[]>("/analytics/clients", { token: tok }),
+      ]);
+      setSummary(sum);
+      setRevenue(rev);
+      setClients(cli);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load analytics.");
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }
 
   const maxRevenue = Math.max(...revenue.map(r => r.revenue_inr), 1);
 
@@ -83,33 +100,53 @@ export default function AnalyticsPage() {
       <AppNav active="analytics" />
 
       <main style={s.main}>
-        <h1 style={s.h1}>Analytics</h1>
+        <div style={s.header}>
+          <h1 style={s.h1}>Analytics</h1>
+          <button
+            type="button"
+            style={{ ...s.refreshButton, opacity: refreshing || !token ? 0.6 : 1 }}
+            onClick={() => loadAnalytics(token)}
+            disabled={refreshing || !token}
+          >
+            {refreshing ? "Refreshing…" : "Refresh"}
+          </button>
+        </div>
 
-        {error ? <div style={s.errorBox}>{error}</div> : loading ? <p style={s.muted}>Loading…</p> : (
+        {error && <div style={s.errorBox}>{error}</div>}
+        {loading ? <p style={s.muted}>Loading analytics…</p> : summary ? (
           <>
-            {/* KPI Cards */}
+            <div style={s.section}>
+              <h2 style={s.sectionTitle}>Invoices</h2>
+              <div style={s.kpiGrid}>
+                <KpiCard label="Total invoices" value={String(summary.total_invoices)} sub={`${summary.draft_invoices} draft · ${summary.sent_invoices} sent`} color="#e8d5b0" />
+                <KpiCard label="Paid invoices" value={String(summary.paid_invoices)} sub="included in revenue" color="#4ade80" />
+                <KpiCard label="Revenue total" value={`₹${fmt(summary.revenue_total)}`} sub="paid invoices" color="#4ade80" />
+                <KpiCard label="Pending total" value={`₹${fmt(summary.pending_total)}`} sub="draft + sent + overdue" color="#fb923c" />
+              </div>
+            </div>
+
             <div style={s.kpiGrid}>
-              <KpiCard label="Outstanding" value={`₹${fmt(summary!.outstanding_inr)}`} sub="sent + overdue" color="#f87171" />
-              <KpiCard label="Collected this month" value={`₹${fmt(summary!.collected_this_month_inr)}`} sub="paid invoices" color="#4ade80" />
-              <KpiCard label="Active projects" value={String(summary!.active_projects)} sub="in progress" color="#60a5fa" />
-              <KpiCard label="Total clients" value={String(summary!.total_clients)} sub="all time" color="#e8d5b0" />
-              <KpiCard label="Overdue invoices" value={String(summary!.overdue_invoices)} sub="need follow-up" color="#fb923c" />
-              <KpiCard label="Pending deliverables" value={String(summary!.pending_deliverables)} sub="across all projects" color="#a78bfa" />
+              <KpiCard label="Outstanding" value={`₹${fmt(summary.outstanding_inr)}`} sub="sent + overdue" color="#f87171" />
+              <KpiCard label="Collected this month" value={`₹${fmt(summary.collected_this_month_inr)}`} sub="paid invoices" color="#4ade80" />
+              <KpiCard label="Active projects" value={String(summary.active_projects)} sub={`${summary.total_projects} projects total`} color="#60a5fa" />
+              <KpiCard label="Total clients" value={String(summary.total_clients)} sub="all time" color="#e8d5b0" />
+              <KpiCard label="Overdue invoices" value={String(summary.overdue_invoices)} sub="need follow-up" color="#fb923c" />
+              <KpiCard label="Pending deliverables" value={String(summary.pending_deliverables)} sub={`${summary.total_deliverables} deliverables total`} color="#a78bfa" />
             </div>
 
             <div style={s.section}>
               <h2 style={s.sectionTitle}>Product activity today</h2>
               <div style={s.kpiGrid}>
-                <KpiCard label="Ask queries" value={String(summary!.ask_queries_today)} sub="grounded document questions" color="#60a5fa" />
-                <KpiCard label="Uploads" value={String(summary!.uploads_today)} sub={`${summary!.indexed_documents} indexed · ${summary!.failed_documents} failed total`} color="#e8d5b0" />
-                <KpiCard label="Agent runs" value={String(summary!.agent_runs_today)} sub={`${summary!.total_documents} documents total`} color="#a78bfa" />
+                <KpiCard label="Ask queries" value={String(summary.ask_queries_today)} sub="grounded document questions" color="#60a5fa" />
+                <KpiCard label="Uploads" value={String(summary.uploads_today)} sub={`${summary.indexed_documents} indexed · ${summary.failed_documents} failed total`} color="#e8d5b0" />
+                <KpiCard label="Agent runs" value={String(summary.agent_runs_today)} sub={`${summary.total_documents} documents total`} color="#a78bfa" />
               </div>
             </div>
 
             <div style={s.section}>
               <h2 style={s.sectionTitle}>Recent activity</h2>
-              {summary!.recent_activity.length === 0 ? <p style={s.muted}>No activity recorded yet.</p> : <div style={s.activityList}>
-                {summary!.recent_activity.map((activity) => <div key={`${activity.type}-${activity.id}`} style={s.activityRow}>
+              {summary.recent_activity.length === 0 ? <p style={s.muted}>No activity recorded yet.</p> : <div style={s.activityList}>
+                {summary.recent_activity.map((activity) => <div key={`${activity.type}-${activity.id}`} style={s.activityRow}>
                   <div><div style={s.activityType}>{activity.type.replace(/_/g, " ")}</div>{activity.summary && <div style={s.activitySummary}>{activity.summary}</div>}</div>
                   <div style={s.activityMeta}>{activity.status} · {new Date(activity.created_at).toLocaleString()}</div>
                 </div>)}
@@ -163,7 +200,7 @@ export default function AnalyticsPage() {
               )}
             </div>
           </>
-        )}
+        ) : !error ? <p style={s.muted}>No analytics are available yet.</p> : null}
       </main>
     </div>
   );
@@ -200,7 +237,9 @@ const s: Record<string, React.CSSProperties> = {
   navLink:     { fontSize: 13, color: "#6b6659", textDecoration: "none" },
   navLinkActive: { color: "#e8d5b0" },
   main:        { maxWidth: 1000, margin: "0 auto", padding: "48px 24px" },
-  h1:          { fontSize: 24, fontWeight: 600, color: "#e8e3da", marginBottom: 28 },
+  header:      { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 16, marginBottom: 28 },
+  h1:          { fontSize: 24, fontWeight: 600, color: "#e8e3da", margin: 0 },
+  refreshButton:{ background: "#e8d5b010", border: "1px solid #e8d5b033", color: "#e8d5b0", borderRadius: 7, padding: "8px 14px", fontSize: 12, cursor: "pointer" },
   muted:       { fontSize: 14, color: "#6b6659" },
   errorBox:    { border: "1px solid #f8717133", background: "#f8717114", color: "#fca5a5", borderRadius: 8, padding: "12px 14px", fontSize: 13, lineHeight: 1.5 },
   kpiGrid:     { display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 12, marginBottom: 40 },

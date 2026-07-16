@@ -1,6 +1,6 @@
 # Supabase schema update
 
-Run the SQL below in the Supabase SQL Editor for the Node-Agent project. It is idempotent and safe to run again: it only creates missing objects and columns. Local code changes do not update the live database automatically.
+Run the SQL below in the Supabase SQL Editor for the Node-Agent project. It is idempotent and safe to run again: it creates missing objects/columns and replaces only the usage-event allow-list constraint inside one transaction. It does not delete application data. Local code changes do not update the live database automatically.
 
 ```sql
 begin;
@@ -8,12 +8,20 @@ begin;
 create table if not exists public.usage_events (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references public.users(id) on delete cascade,
-  event_type text not null check (event_type in (
-    'upload', 'analyze', 'ask', 'agent_run', 'document_indexed', 'document_failed'
-  )),
+  event_type text not null,
   metadata jsonb not null default '{}'::jsonb,
   created_at timestamptz not null default now()
 );
+
+alter table public.usage_events
+  drop constraint if exists usage_events_event_type_check;
+
+alter table public.usage_events
+  add constraint usage_events_event_type_check check (event_type in (
+    'upload', 'analyze', 'ask', 'agent_run', 'document_indexed', 'document_failed',
+    'review_approved', 'invoice_drafted', 'invoice_pdf_generated',
+    'whatsapp_link_generated'
+  ));
 
 create index if not exists idx_usage_events_user_created
   on public.usage_events(user_id, created_at desc);
@@ -31,7 +39,7 @@ alter table public.agent_runs
 commit;
 ```
 
-After it succeeds, restart the backend and verify `GET /usage/summary` with an authenticated request.
+After it succeeds, restart the backend and verify `GET /usage/summary` with an authenticated request. The new Stage 8 events are `review_approved`, `invoice_drafted`, `invoice_pdf_generated`, and `whatsapp_link_generated`.
 
 ## Invoice PDF Storage (manual dashboard step)
 

@@ -28,11 +28,20 @@ interface UsagePeriod {
   agent_runs: number;
   indexed_documents: number;
   failed_documents: number;
+  review_approvals: number;
+  invoice_drafts: number;
+  invoice_pdfs: number;
+  whatsapp_links: number;
 }
 
 interface UsageSummary {
   today: UsagePeriod;
   month: UsagePeriod;
+  last_activity: {
+    event_type: string;
+    created_at: string;
+    metadata: Record<string, unknown>;
+  } | null;
 }
 
 function SettingsPageInner() {
@@ -45,6 +54,7 @@ function SettingsPageInner() {
   const [plans, setPlans] = useState<Record<string, Plan>>({});
   const [usage, setUsage] = useState<UsageSummary | null>(null);
   const [loading, setLoading] = useState(true);
+  const [usageRefreshing, setUsageRefreshing] = useState(false);
   const [error, setError] = useState("");
   const [activeTab, setActiveTab] = useState<"billing" | "profile" | "integrations">("billing");
   const [googleConnected, setGoogleConnected] = useState(searchParams.get("google") === "connected");
@@ -71,6 +81,19 @@ function SettingsPageInner() {
       }
     });
   }, []);
+
+  async function refreshUsage() {
+    if (!token) return;
+    setUsageRefreshing(true);
+    setError("");
+    try {
+      setUsage(await apiRequest<UsageSummary>("/usage/summary", { token }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not refresh usage.");
+    } finally {
+      setUsageRefreshing(false);
+    }
+  }
 
   async function subscribe(planKey: string) {
     setSubscribing(planKey);
@@ -146,7 +169,17 @@ function SettingsPageInner() {
 
                 {/* Usage today */}
                 <div style={s.usageSection}>
-                  <div style={s.usageTitle}>Usage today</div>
+                  <div style={s.usageHeader}>
+                    <div style={s.usageTitle}>Usage today</div>
+                    <button
+                      type="button"
+                      style={{ ...s.usageRefresh, opacity: usageRefreshing ? 0.6 : 1 }}
+                      onClick={refreshUsage}
+                      disabled={usageRefreshing}
+                    >
+                      {usageRefreshing ? "Refreshing…" : "Refresh usage"}
+                    </button>
+                  </div>
                   <div style={s.usageGrid}>
                     {[
                       { key: "uploads", label: "Uploads", limit: billing.limits.uploads_per_day as number },
@@ -154,7 +187,7 @@ function SettingsPageInner() {
                       { key: "asks", label: "Ask queries", limit: billing.limits.chat_per_day as number },
                     ].map(({ key, label, limit }) => {
                       const used = usage?.today[key as keyof UsagePeriod] || 0;
-                      const pct = Math.min((used / limit) * 100, 100);
+                      const pct = limit > 0 ? Math.min((used / limit) * 100, 100) : 0;
                       return (
                         <div key={key} style={s.usageItem}>
                           <div style={s.usageLabel}>{label}</div>
@@ -170,7 +203,13 @@ function SettingsPageInner() {
                     <div style={s.usageDetail}>
                       Today: {usage.today.analyzes} analyzes · {usage.today.indexed_documents} indexed · {usage.today.failed_documents} failed
                       <br />
-                      This month: {usage.month.uploads} uploads · {usage.month.asks} asks · {usage.month.agent_runs} agent runs
+                      Today workflow: {usage.today.review_approvals} approvals · {usage.today.invoice_drafts} invoice drafts · {usage.today.invoice_pdfs} PDFs · {usage.today.whatsapp_links} WhatsApp links
+                      <br />
+                      This month: {usage.month.uploads} uploads · {usage.month.asks} asks · {usage.month.agent_runs} agent runs · {usage.month.invoice_drafts} invoice drafts
+                      <br />
+                      Last activity: {usage.last_activity
+                        ? `${usage.last_activity.event_type.replace(/_/g, " ")} · ${new Date(usage.last_activity.created_at).toLocaleString()}`
+                        : "No activity recorded yet"}
                     </div>
                   )}
                 </div>
@@ -269,7 +308,9 @@ const s: Record<string, React.CSSProperties> = {
   currentPlanSub: { fontSize: 13, color: "#6b6659" },
   cancelBtn:      { background: "none", border: "1px solid #f8717144", color: "#f87171", borderRadius: 6, padding: "6px 14px", fontSize: 12, cursor: "pointer" },
   usageSection:   { background: "#141414", border: "1px solid #2a2a2a", borderRadius: 10, padding: "18px 22px" },
-  usageTitle:     { fontSize: 12, fontFamily: "monospace", letterSpacing: "1px", textTransform: "uppercase" as any, color: "#6b6659", marginBottom: 14 },
+  usageHeader:    { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, marginBottom: 14 },
+  usageTitle:     { fontSize: 12, fontFamily: "monospace", letterSpacing: "1px", textTransform: "uppercase" as any, color: "#6b6659" },
+  usageRefresh:   { background: "none", border: "1px solid #e8d5b033", borderRadius: 6, padding: "6px 10px", color: "#e8d5b0", fontSize: 11, cursor: "pointer" },
   usageGrid:      { display: "flex", flexDirection: "column", gap: 12 },
   usageItem:      { display: "grid", gridTemplateColumns: "120px 1fr 80px", alignItems: "center", gap: 12 },
   usageLabel:     { fontSize: 13, color: "#9e9688" },

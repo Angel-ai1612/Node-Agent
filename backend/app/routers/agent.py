@@ -182,6 +182,7 @@ async def approve_run(
         "actions_taken": [action.model_dump() for action in actions],
         "error": None,
     }).eq("id", run_id).eq("user_id", user.id).eq("status", "applying").execute()
+    record_usage(user.id, "review_approved", {"run_id": run_id}, db=db)
     response = _serialise_run(_get_owned_run(db, run_id, user.id))
     response["client_id"] = result.get("client_id")
     response["project_id"] = result.get("project_id")
@@ -214,7 +215,15 @@ async def draft_invoice(
     db = get_db()
     run = _get_owned_run(db, run_id, user.id)
     try:
-        return draft_invoice_for_run(db, user.id, run)
+        invoice = draft_invoice_for_run(db, user.id, run)
+        if invoice.get("draft_action") == "created":
+            record_usage(
+                user.id,
+                "invoice_drafted",
+                {"run_id": run_id, "invoice_id": invoice.get("id")},
+                db=db,
+            )
+        return invoice
     except InvoiceServiceError as exc:
         raise HTTPException(exc.status_code, str(exc)) from exc
     except Exception as exc:

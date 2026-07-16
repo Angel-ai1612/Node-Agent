@@ -188,8 +188,10 @@ def test_indian_phone_normalization_is_conservative():
 
 
 def test_whatsapp_endpoint_returns_message_without_phone(monkeypatch):
+    recorded = []
     app.dependency_overrides[get_current_user] = fake_user
     monkeypatch.setattr(invoice_router, "get_db", lambda: object())
+    monkeypatch.setattr(invoice_router, "record_usage", lambda *args, **kwargs: recorded.append((args, kwargs)))
     monkeypatch.setattr(invoice_router, "fetch_invoice_detail", lambda *_args: {
         "invoice_number": "INV-1", "total": 100, "due_date": "2026-08-01",
         "project_title": "App", "clients": {"name": "Aisha", "phone": None},
@@ -202,6 +204,35 @@ def test_whatsapp_endpoint_returns_message_without_phone(monkeypatch):
     assert response.json()["url"] is None
     assert "App" in response.json()["message"]
     assert response.json()["phone_available"] is False
+    assert recorded == []
+
+
+def test_whatsapp_and_pdf_success_record_usage(monkeypatch):
+    db = object()
+    recorded = []
+    app.dependency_overrides[get_current_user] = fake_user
+    monkeypatch.setattr(invoice_router, "get_db", lambda: db)
+    monkeypatch.setattr(invoice_router, "fetch_invoice_detail", lambda *_args: {
+        "invoice_number": "INV-1", "total": 100, "due_date": "2026-08-01",
+        "project_title": "App", "clients": {"name": "Aisha", "phone": "9876543210"},
+    })
+    monkeypatch.setattr(invoice_router, "generate_and_store_pdf", lambda *_args: {
+        "invoice_id": "invoice-1", "pdf_url": "https://signed.example/pdf",
+    })
+    monkeypatch.setattr(invoice_router, "record_usage", lambda user_id, event_type, metadata, **_kwargs: recorded.append((user_id, event_type, metadata)))
+    try:
+        whatsapp_response = TestClient(app).post("/invoices/invoice-1/whatsapp-link")
+        pdf_response = TestClient(app).post("/invoices/invoice-1/pdf")
+    finally:
+        app.dependency_overrides.clear()
+
+    assert whatsapp_response.status_code == 200
+    assert whatsapp_response.json()["url"].startswith("https://wa.me/919876543210")
+    assert pdf_response.status_code == 200
+    assert recorded == [
+        ("user-1", "whatsapp_link_generated", {"invoice_id": "invoice-1"}),
+        ("user-1", "invoice_pdf_generated", {"invoice_id": "invoice-1"}),
+    ]
 
 
 def test_pdf_reports_missing_storage_bucket_and_renderer_supports_no_gst():

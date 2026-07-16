@@ -1,12 +1,12 @@
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi.testclient import TestClient
 
 from app.main import app
 from app.routers import chat
 from app.routers.auth import CurrentUser, get_current_user
-from app.services.usage import get_usage_summary, record_usage
+from app.services.usage import VALID_EVENT_TYPES, get_usage_summary, record_usage
 
 
 class Result:
@@ -18,6 +18,8 @@ class UsageQuery:
     def __init__(self, db):
         self.db = db
         self.payload = None
+        self.descending = False
+        self.row_limit = None
 
     def insert(self, payload):
         self.payload = payload
@@ -26,13 +28,20 @@ class UsageQuery:
     def select(self, *_args, **_kwargs): return self
     def eq(self, field, value): self.db.filters.append((field, value)); return self
     def gte(self, *_args, **_kwargs): return self
+    def order(self, *_args, **kwargs): self.descending = bool(kwargs.get("desc")); return self
+    def limit(self, value): self.row_limit = value; return self
 
     def execute(self):
         if self.payload is not None:
             self.db.inserted.append(self.payload)
         if self.db.error:
             raise RuntimeError("usage table missing")
-        return Result(self.db.rows)
+        rows = list(self.db.rows)
+        if self.descending:
+            rows.sort(key=lambda row: str(row.get("created_at") or ""), reverse=True)
+        if self.row_limit is not None:
+            rows = rows[:self.row_limit]
+        return Result(rows)
 
 
 class UsageDb:
@@ -53,15 +62,25 @@ def test_record_usage_creates_event():
     assert db.inserted == [{"user_id": "user-1", "event_type": "ask", "metadata": {"document_id": "doc-1"}}]
 
 
+def test_all_stage_eight_usage_events_are_accepted():
+    db = UsageDb()
+    for event_type in VALID_EVENT_TYPES:
+        assert record_usage("user-1", event_type, db=db) is True
+    assert {row["event_type"] for row in db.inserted} == VALID_EVENT_TYPES
+    assert record_usage("user-1", "unknown_event", db=db) is False
+
+
 def test_usage_summary_counts_today_and_month():
     now = datetime.now(timezone.utc)
     today = now.isoformat()
+    latest = (now + timedelta(seconds=1)).isoformat()
     earlier_this_month = now.replace(day=1, hour=1).isoformat()
     db = UsageDb([
         {"event_type": "ask", "created_at": today},
         {"event_type": "upload", "created_at": today},
         {"event_type": "ask", "created_at": earlier_this_month},
         {"event_type": "agent_run", "created_at": earlier_this_month},
+        {"event_type": "invoice_drafted", "metadata": {"invoice_id": "invoice-1"}, "created_at": latest},
     ])
 
     summary = get_usage_summary("user-1", db=db)
@@ -70,6 +89,8 @@ def test_usage_summary_counts_today_and_month():
     assert summary["today"]["asks"] >= 1
     assert summary["month"]["asks"] == 2
     assert summary["month"]["agent_runs"] == 1
+    assert summary["today"]["invoice_drafts"] == 1
+    assert summary["last_activity"]["event_type"] == "invoice_drafted"
     assert ("user_id", "user-1") in db.filters
 
 

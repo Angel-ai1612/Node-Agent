@@ -56,8 +56,16 @@ def test_analytics_summary_returns_zero_safe_defaults(monkeypatch):
         app.dependency_overrides.clear()
 
     assert response.status_code == 200
-    assert response.json()["total_documents"] == 0
-    assert response.json()["pending_deliverables"] == 0
+    payload = response.json()
+    assert payload["total_documents"] == 0
+    assert payload["pending_deliverables"] == 0
+    assert payload["total_deliverables"] == 0
+    assert payload["total_invoices"] == 0
+    assert payload["draft_invoices"] == 0
+    assert payload["sent_invoices"] == 0
+    assert payload["paid_invoices"] == 0
+    assert payload["revenue_total"] == 0
+    assert payload["pending_total"] == 0
 
 
 def test_analytics_month_series_contains_twelve_unique_months():
@@ -82,6 +90,38 @@ def test_analytics_includes_live_usage_and_recent_activity(monkeypatch):
     assert response.status_code == 200
     assert response.json()["ask_queries_today"] == 1
     assert {item["type"] for item in response.json()["recent_activity"]} == {"ask", "agent_run"}
+
+
+def test_analytics_includes_invoice_counts_revenue_and_pending_total(monkeypatch):
+    db = FakeDb({
+        "projects": Result([{"id": "project-1", "status": "active"}], 1),
+        "deliverables": Result([
+            {"id": "deliverable-1", "status": "pending"},
+            {"id": "deliverable-2", "status": "done"},
+        ], 2),
+        "invoices": Result([
+            {"id": "invoice-1", "status": "draft", "total": "1000", "created_at": "2026-07-01T00:00:00+00:00"},
+            {"id": "invoice-2", "status": "sent", "total": "2000", "created_at": "2026-07-02T00:00:00+00:00"},
+            {"id": "invoice-3", "status": "paid", "total": "3000", "created_at": "2026-07-03T00:00:00+00:00"},
+            {"id": "invoice-4", "status": "cancelled", "total": "4000", "created_at": "2026-07-04T00:00:00+00:00"},
+        ], 4),
+    })
+    app.dependency_overrides[get_current_user] = fake_user
+    monkeypatch.setattr(analytics, "get_db", lambda: db)
+    try:
+        response = TestClient(app).get("/analytics/summary")
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["total_deliverables"] == 2
+    assert payload["pending_deliverables"] == 1
+    assert payload["draft_invoices"] == 1
+    assert payload["sent_invoices"] == 1
+    assert payload["paid_invoices"] == 1
+    assert payload["revenue_total"] == 3000
+    assert payload["pending_total"] == 3000
 
 
 def test_chat_returns_no_documents_message_without_llm(monkeypatch):
@@ -276,6 +316,7 @@ class ReviewDb:
 def test_reviewed_run_can_be_edited_then_approved(monkeypatch):
     db = ReviewDb()
     executor_options = []
+    recorded = []
 
     def fake_executor(_db, **kwargs):
         executor_options.append(kwargs)
@@ -287,6 +328,7 @@ def test_reviewed_run_can_be_edited_then_approved(monkeypatch):
     app.dependency_overrides[get_current_user] = fake_user
     monkeypatch.setattr(agent_router, "get_db", lambda: db)
     monkeypatch.setattr(agent_router, "build_tool_executor", fake_executor)
+    monkeypatch.setattr(agent_router, "record_usage", lambda user_id, event_type, metadata, **_kwargs: recorded.append((user_id, event_type, metadata)))
     try:
         patch_response = TestClient(app).patch("/agent/runs/run-1/extraction", json={
             "client": {"name": "Mira Edited"}, "project": {"title": "Website"},
@@ -302,6 +344,7 @@ def test_reviewed_run_can_be_edited_then_approved(monkeypatch):
     assert approve_response.json()["status"] == "applied"
     assert approve_response.json()["client_id"] == "client-1"
     assert executor_options == [{"allow_reviewed": True}]
+    assert recorded == [("user-1", "review_approved", {"run_id": "run-1"})]
     assert ("agent_runs", "id", "run-1") in [
         (table, field, value)
         for table, _operation, filters, _payload in db.calls
@@ -312,6 +355,25 @@ def test_reviewed_run_can_be_edited_then_approved(monkeypatch):
         for table, _operation, filters, _payload in db.calls
         for field, value in filters
     ]
+
+
+def test_new_invoice_draft_records_usage_once(monkeypatch):
+    db = object()
+    recorded = []
+    app.dependency_overrides[get_current_user] = fake_user
+    monkeypatch.setattr(agent_router, "get_db", lambda: db)
+    monkeypatch.setattr(agent_router, "_get_owned_run", lambda *_args: {"status": "applied"})
+    monkeypatch.setattr(agent_router, "draft_invoice_for_run", lambda *_args: {
+        "id": "invoice-1", "draft_action": "created",
+    })
+    monkeypatch.setattr(agent_router, "record_usage", lambda user_id, event_type, metadata, **_kwargs: recorded.append((user_id, event_type, metadata)))
+    try:
+        response = TestClient(app).post("/agent/runs/run-1/draft-invoice")
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    assert recorded == [("user-1", "invoice_drafted", {"run_id": "run-1", "invoice_id": "invoice-1"})]
 
 
 def test_reject_review_performs_no_tool_execution(monkeypatch):
