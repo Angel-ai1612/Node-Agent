@@ -178,3 +178,27 @@ ALTER TABLE users
   ADD COLUMN IF NOT EXISTS subscription_status TEXT DEFAULT 'inactive';
 
 CREATE INDEX IF NOT EXISTS users_subscription_id_idx ON users(subscription_id);
+
+-- Phase 1.5 usage tracking
+CREATE TABLE IF NOT EXISTS usage_events (
+  id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id     UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  event_type  TEXT NOT NULL CHECK (event_type IN (
+    'upload', 'analyze', 'ask', 'agent_run', 'document_indexed', 'document_failed'
+  )),
+  metadata    JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_usage_events_user_created
+  ON usage_events(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_usage_events_user_type_created
+  ON usage_events(user_id, event_type, created_at DESC);
+
+-- Phase 2 agent run detail used by the review UI and run history.
+ALTER TABLE agent_runs
+  ADD COLUMN IF NOT EXISTS intent TEXT,
+  ADD COLUMN IF NOT EXISTS extraction JSONB,
+  ADD COLUMN IF NOT EXISTS confidence DECIMAL(4,3),
+  ADD COLUMN IF NOT EXISTS needs_human_review BOOLEAN NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS error TEXT;

@@ -18,3 +18,21 @@ def test_protected_route_without_token_fails_before_db_access():
     response = client.get("/auth/me")
 
     assert response.status_code in (401, 403)
+
+
+def test_document_progress_stream_reports_auth_failure():
+    client = TestClient(app)
+
+    with client.websocket_connect("/documents/stream/unknown-document?token=invalid") as websocket:
+        event = websocket.receive_json()
+
+    assert event["event"] == "error"
+    assert event["message"]
+
+
+def test_chat_requires_authentication():
+    client = TestClient(app)
+
+    response = client.post("/chat/", json={"question": "What is my next project?"})
+
+    assert response.status_code in (401, 403)

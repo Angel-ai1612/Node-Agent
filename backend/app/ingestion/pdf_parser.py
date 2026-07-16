@@ -121,6 +121,10 @@ def _ocr_page(page) -> str:
         # Tesseract: English + Hindi (common in Indian business docs)
         text = pytesseract.image_to_string(pil_image, lang="eng+hin")
         return text.strip()
+    except pytesseract.TesseractNotFoundError as exc:
+        raise RuntimeError(
+            "PDF parsing failed: OCR dependency missing. Install Tesseract OCR and add it to PATH, then retry the scanned PDF."
+        ) from exc
     except Exception as e:
         logger.warning(f"OCR failed on page {page.page_number}: {e}")
         return ""

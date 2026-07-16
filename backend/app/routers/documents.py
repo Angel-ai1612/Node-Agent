@@ -18,6 +18,7 @@ from app.rag.vector_store import upsert_document_chunks
 from app.routers.auth import CurrentUser, ensure_user_profile, get_current_user, verify_supabase_token
 from app.services.embeddings_client import embed_texts
 from app.services.ingestion_progress import get_progress, set_progress
+from app.services.usage import record_usage
 
 logger = logging.getLogger("documents")
 router = APIRouter()
@@ -82,6 +83,8 @@ async def upload_document(
     except Exception as exc:
         _raise_supabase_error("create the document row", exc)
 
+    record_usage(user.id, "upload", {"document_id": doc_id, "doc_type": doc_type}, db=db)
+
     set_progress(doc_id, "processing", "Upload accepted")
     background_tasks.add_task(
         _process_document_upload,
@@ -138,12 +141,14 @@ async def _process_document_upload(
         db.table("documents").update({
             "status": "indexed",
             "raw_text": text[:50000],
-        }).eq("id", doc_id).execute()
+        }).eq("id", doc_id).eq("user_id", user_id).execute()
+        record_usage(user_id, "document_indexed", {"document_id": doc_id, "doc_type": doc_type}, db=db)
         set_progress(doc_id, "indexed", f"Indexed {len(chunks)} chunks")
     except Exception as exc:
         message = exc.detail if isinstance(exc, HTTPException) else str(exc)
         logger.error("Ingestion failed for document %s: %s", doc_id, message, exc_info=True)
-        db.table("documents").update({"status": "failed"}).eq("id", doc_id).execute()
+        record_usage(user_id, "document_failed", {"document_id": doc_id, "doc_type": doc_type}, db=db)
+        db.table("documents").update({"status": "failed"}).eq("id", doc_id).eq("user_id", user_id).execute()
         set_progress(doc_id, "failed", f"Ingestion failed: {message}")
 
 

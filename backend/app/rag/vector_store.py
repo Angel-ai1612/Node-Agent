@@ -14,6 +14,7 @@ from app.ingestion.chunker import TextChunk
 
 
 _SAFE_CHARS = re.compile(r"[^a-zA-Z0-9_-]+")
+_PAYLOAD_INDEX_READY: set[str] = set()
 
 
 @dataclass(frozen=True)
@@ -76,6 +77,7 @@ async def upsert_document_chunks(
     try:
         async with httpx.AsyncClient(timeout=timeout, headers=headers) as client:
             await _ensure_collection(client, base_url, collection, settings.qdrant_vector_size)
+            await _ensure_payload_indexes(client, base_url, collection)
             response = await client.put(
                 f"{base_url}/collections/{collection}/points",
                 params={"wait": "true"},
@@ -99,6 +101,7 @@ async def search_document_chunks(
     query_vector: list[float],
     limit: int = 5,
     doc_type: str | None = None,
+    exclude_document_id: str | None = None,
 ) -> list[dict]:
     settings = get_settings()
     if not is_configured(settings.qdrant_url):
@@ -122,16 +125,21 @@ async def search_document_chunks(
     if doc_type:
         must_filters.append({"key": "doc_type", "match": {"value": doc_type}})
 
+    query_filter: dict[str, list[dict]] = {"must": must_filters}
+    if exclude_document_id:
+        query_filter["must_not"] = [{"key": "document_id", "match": {"value": exclude_document_id}}]
+
     payload = {
         "vector": query_vector,
         "limit": limit,
         "with_payload": True,
-        "filter": {"must": must_filters},
+        "filter": query_filter,
     }
 
     timeout = httpx.Timeout(settings.request_timeout)
     try:
         async with httpx.AsyncClient(timeout=timeout, headers=headers) as client:
+            await _ensure_payload_indexes(client, base_url, collection)
             response = await client.post(f"{base_url}/collections/{collection}/points/search", json=payload)
             response.raise_for_status()
     except httpx.HTTPStatusError as exc:
@@ -159,3 +167,17 @@ async def _ensure_collection(client: httpx.AsyncClient, base_url: str, collectio
         json={"vectors": {"size": vector_size, "distance": "Cosine"}},
     )
     create_response.raise_for_status()
+
+
+async def _ensure_payload_indexes(client: httpx.AsyncClient, base_url: str, collection: str) -> None:
+    """Create indexes required by Qdrant payload filters (idempotent)."""
+    if collection in _PAYLOAD_INDEX_READY:
+        return
+    for field_name in ("user_id", "document_id", "doc_type"):
+        response = await client.put(
+            f"{base_url}/collections/{collection}/index",
+            params={"wait": "true"},
+            json={"field_name": field_name, "field_schema": "keyword"},
+        )
+        response.raise_for_status()
+    _PAYLOAD_INDEX_READY.add(collection)

@@ -14,10 +14,12 @@ from pydantic import BaseModel, Field
 # ── Extracted entity schemas (Pydantic — Claude writes into these) ─────────────
 
 class ExtractedClient(BaseModel):
-    name: str
+    name: Optional[str] = None
     company: Optional[str] = None
     phone: Optional[str] = None
     email: Optional[str] = None
+    address: Optional[str] = None
+    gst_details: Optional[str] = None
 
 class ExtractedDeliverable(BaseModel):
     title: str
@@ -25,11 +27,14 @@ class ExtractedDeliverable(BaseModel):
     due_date: Optional[str] = None  # ISO date string or natural language
 
 class ExtractedProject(BaseModel):
-    title: str
+    title: Optional[str] = None
     scope_summary: Optional[str] = None
     budget: Optional[float] = None
     currency: str = "INR"
     advance_percent: Optional[float] = None
+    advance_amount: Optional[float] = None
+    payment_terms: Optional[str] = None
+    deadline: Optional[str] = None
     start_date: Optional[str] = None
     end_date: Optional[str] = None
     deliverables: list[ExtractedDeliverable] = Field(default_factory=list)

@@ -5,6 +5,7 @@ from app.agent.prompts import PLANNER_PROMPT
 from app.agent.llm import call_json
 
 logger = logging.getLogger("agent.planner")
+SAFE_TOOLS = {"create_client", "create_project", "create_deliverables"}
 
 def planner_node(state: AgentState) -> dict:
     extraction = state.get("extraction")
@@ -17,7 +18,15 @@ def planner_node(state: AgentState) -> dict:
             needs_review=extraction.needs_human_review,
             intent=state.get("doc_intent","unclear"),
         ))
-        tools = result.get("tools", ["flag_for_review"])
+        tools = [tool for tool in result.get("tools", []) if tool in SAFE_TOOLS]
+        if not extraction.client or not extraction.client.name:
+            tools = [tool for tool in tools if tool != "create_client"]
+        if not extraction.project or not extraction.project.title:
+            tools = [tool for tool in tools if tool not in {"create_project", "create_deliverables"}]
+        elif not extraction.project.deliverables:
+            tools = [tool for tool in tools if tool != "create_deliverables"]
+        if not tools:
+            tools = ["flag_for_review"]
         logger.info(f"[planner] tools={tools}")
         return {"planned_tools": tools}
     except Exception as e:
@@ -26,8 +35,8 @@ def planner_node(state: AgentState) -> dict:
 
 def _fallback(extraction) -> list:
     tools = []
-    if extraction.client: tools.append("create_client")
-    if extraction.project:
+    if extraction.client and extraction.client.name: tools.append("create_client")
+    if extraction.project and extraction.project.title:
         tools.append("create_project")
         if extraction.project.deliverables: tools.append("create_deliverables")
-    return tools or ["flag_for_review"]
+    return [tool for tool in tools if tool in SAFE_TOOLS] or ["flag_for_review"]

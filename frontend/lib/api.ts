@@ -17,7 +17,7 @@ export async function apiRequest<T>(
 
   let res: Response;
   try {
-    res = await fetch(`${BACKEND_URL}${path}`, { ...init, headers });
+    res = await fetch(`${BACKEND_URL}${path}`, { ...init, headers, cache: init.cache ?? "no-store" });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Unknown network error";
     throw new Error(`Backend is unreachable at ${BACKEND_URL}: ${message}`);
@@ -48,6 +48,17 @@ export async function uploadDocument(
     body: form,
     token,
   });
+}
+
+export interface DocumentStatus {
+  id: string;
+  filename: string | null;
+  doc_type: string;
+  status: "pending" | "processing" | "indexed" | "failed";
+}
+
+export async function getDocumentStatus(docId: string, token: string): Promise<DocumentStatus> {
+  return apiRequest<DocumentStatus>(`/documents/${docId}`, { token });
 }
 
 export function openIngestionStream(

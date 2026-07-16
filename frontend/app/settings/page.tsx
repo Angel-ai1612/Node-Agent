@@ -21,6 +21,20 @@ interface Plan {
   features: string[];
 }
 
+interface UsagePeriod {
+  uploads: number;
+  asks: number;
+  analyzes: number;
+  agent_runs: number;
+  indexed_documents: number;
+  failed_documents: number;
+}
+
+interface UsageSummary {
+  today: UsagePeriod;
+  month: UsagePeriod;
+}
+
 function SettingsPageInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -29,6 +43,7 @@ function SettingsPageInner() {
   const [token, setToken] = useState("");
   const [billing, setBilling] = useState<BillingStatus | null>(null);
   const [plans, setPlans] = useState<Record<string, Plan>>({});
+  const [usage, setUsage] = useState<UsageSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [activeTab, setActiveTab] = useState<"billing" | "profile" | "integrations">("billing");
@@ -41,12 +56,14 @@ function SettingsPageInner() {
       const tok = session.access_token;
       setToken(tok);
       try {
-        const [b, p] = await Promise.all([
+        const [b, p, u] = await Promise.all([
           apiRequest<BillingStatus>("/billing/status", { token: tok }),
           apiRequest<Record<string, Plan>>("/billing/plans"),
+          apiRequest<UsageSummary>("/usage/summary", { token: tok }),
         ]);
         setBilling(b);
         setPlans(p);
+        setUsage(u);
       } catch (err) {
         setError(err instanceof Error ? err.message : "Could not load settings.");
       } finally {
@@ -132,11 +149,11 @@ function SettingsPageInner() {
                   <div style={s.usageTitle}>Usage today</div>
                   <div style={s.usageGrid}>
                     {[
-                      { key: "upload", label: "Uploads", limit: billing.limits.uploads_per_day as number },
-                      { key: "agent_run", label: "Agent runs", limit: billing.limits.agent_runs_per_day as number },
-                      { key: "chat", label: "Chat queries", limit: billing.limits.chat_per_day as number },
+                      { key: "uploads", label: "Uploads", limit: billing.limits.uploads_per_day as number },
+                      { key: "agent_runs", label: "Agent runs", limit: billing.limits.agent_runs_per_day as number },
+                      { key: "asks", label: "Ask queries", limit: billing.limits.chat_per_day as number },
                     ].map(({ key, label, limit }) => {
-                      const used = billing.usage_today[key] || 0;
+                      const used = usage?.today[key as keyof UsagePeriod] || 0;
                       const pct = Math.min((used / limit) * 100, 100);
                       return (
                         <div key={key} style={s.usageItem}>
@@ -149,6 +166,13 @@ function SettingsPageInner() {
                       );
                     })}
                   </div>
+                  {usage && (
+                    <div style={s.usageDetail}>
+                      Today: {usage.today.analyzes} analyzes · {usage.today.indexed_documents} indexed · {usage.today.failed_documents} failed
+                      <br />
+                      This month: {usage.month.uploads} uploads · {usage.month.asks} asks · {usage.month.agent_runs} agent runs
+                    </div>
+                  )}
                 </div>
 
                 {/* Plan cards */}
@@ -252,6 +276,7 @@ const s: Record<string, React.CSSProperties> = {
   usageBar:       { height: 6, background: "#2a2a2a", borderRadius: 3, overflow: "hidden" },
   usageFill:      { height: "100%", borderRadius: 3, transition: "width 0.3s" },
   usageCount:     { fontSize: 12, fontFamily: "monospace", color: "#6b6659", textAlign: "right" as any },
+  usageDetail:    { marginTop: 14, paddingTop: 12, borderTop: "1px solid #2a2a2a", fontSize: 11, lineHeight: 1.7, color: "#817b72", fontFamily: "monospace" },
   planGrid:       { display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 12 },
   planCard:       { background: "#141414", border: "1px solid #2a2a2a", borderRadius: 10, padding: "20px", display: "flex", flexDirection: "column", gap: 10, position: "relative" as any },
   planCardCurrent:{ border: "1px solid #e8d5b044" },

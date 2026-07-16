@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { AppNav } from "@/components/AppNav";
 import { UploadZone } from "@/components/dashboard/UploadZone";
 import { AgentRunCard } from "@/components/dashboard/AgentRunCard";
+import { AgentRunHistory } from "@/components/dashboard/AgentRunHistory";
 import { createClient } from "@/lib/supabase";
 import { apiRequest } from "@/lib/api";
 
@@ -25,6 +26,7 @@ export default function DashboardPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [latestIndexedDocId, setLatestIndexedDocId] = useState("");
+  const [historyVersion, setHistoryVersion] = useState(0);
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
@@ -85,12 +87,14 @@ export default function DashboardPage() {
 
         {token && latestIndexedDocId && (
           <AgentRunCard
+            key={latestIndexedDocId}
             docId={latestIndexedDocId}
             token={token}
-            autoRun
-            onComplete={() => fetchDocs(token)}
+            onComplete={() => { fetchDocs(token); setHistoryVersion((version) => version + 1); }}
           />
         )}
+
+        {token && <AgentRunHistory token={token} refreshKey={historyVersion} />}
 
         <div style={s.section}>
           <h2 style={s.sectionTitle}>Documents</h2>
@@ -111,7 +115,14 @@ export default function DashboardPage() {
                       <div style={s.docMeta}>{doc.doc_type} · {new Date(doc.created_at).toLocaleDateString()}</div>
                     </div>
                   </div>
-                  <span style={{ ...s.statusBadge, ...statusColor(doc.status) }}>{doc.status}</span>
+                  <div style={s.docActions}>
+                    {doc.status === "indexed" && (
+                      <button style={s.agentButton} onClick={() => setLatestIndexedDocId(doc.id)}>
+                        Run Agent
+                      </button>
+                    )}
+                    <span style={{ ...s.statusBadge, ...statusColor(doc.status) }}>{doc.status}</span>
+                  </div>
                 </div>
               ))}
             </div>
@@ -154,5 +165,7 @@ const s: Record<string, React.CSSProperties> = {
   docIcon:     { fontSize: 20 },
   docName:     { fontSize: 14, color: "#e8e3da", fontWeight: 500 },
   docMeta:     { fontSize: 12, color: "#6b6659", marginTop: 2 },
+  docActions:  { display: "flex", alignItems: "center", gap: 9 },
+  agentButton: { background: "none", border: "1px solid #3a3a3a", borderRadius: 6, color: "#e8d5b0", padding: "5px 9px", fontSize: 11, cursor: "pointer" },
   statusBadge: { fontSize: 11, fontFamily: "'DM Mono', monospace", padding: "3px 8px", borderRadius: 4, border: "1px solid" },
 };

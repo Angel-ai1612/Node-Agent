@@ -30,7 +30,7 @@ def create_project_tool(state: AgentState, db: Client) -> tuple[dict, ToolCall]:
         "budget": project_data.budget,
         "currency": project_data.currency or "INR",
         "start_date": _safe_date(project_data.start_date),
-        "end_date": _safe_date(project_data.end_date),
+        "end_date": _safe_date(project_data.end_date or project_data.deadline),
     }
 
     try:

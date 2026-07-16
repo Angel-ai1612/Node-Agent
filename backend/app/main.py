@@ -8,7 +8,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from app.config import get_settings
-from app.routers import auth, documents, clients, projects, invoices, agent, chat, billing, analytics
+from app.routers import auth, documents, clients, projects, invoices, agent, chat, billing, analytics, usage
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("app")
@@ -67,6 +67,7 @@ app.include_router(agent.router,     prefix="/agent",     tags=["agent"])
 app.include_router(chat.router,      prefix="/chat",      tags=["chat"])
 app.include_router(billing.router,   prefix="/billing",   tags=["billing"])
 app.include_router(analytics.router, prefix="/analytics", tags=["analytics"])
+app.include_router(usage.router,     prefix="/usage",     tags=["usage"])
 
 @app.get("/health")
 async def health():

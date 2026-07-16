@@ -18,8 +18,6 @@ from app.agent.nodes.planner import planner_node
 from app.agent.nodes.summariser import summariser_node
 from app.agent.tools.client_tools import create_client_tool
 from app.agent.tools.project_tools import create_project_tool, create_deliverables_tool
-from app.agent.tools.invoice_tools import draft_invoice_tool, generate_invoice_pdf_tool
-from app.agent.tools.whatsapp_tools import build_whatsapp_links_tool
 
 logger = logging.getLogger("agent.graph")
 
@@ -28,12 +26,12 @@ def build_tool_executor(db: Client) -> Callable:
         "create_client":        partial(create_client_tool, db=db),
         "create_project":       partial(create_project_tool, db=db),
         "create_deliverables":  partial(create_deliverables_tool, db=db),
-        "draft_invoice":        partial(draft_invoice_tool, db=db),
-        "generate_invoice_pdf": partial(generate_invoice_pdf_tool, db=db),
-        "build_whatsapp_links": partial(build_whatsapp_links_tool, db=db),
     }
 
     def tool_executor(state: AgentState) -> dict:
+        extraction = state.get("extraction")
+        if not extraction or extraction.confidence < 0.4 or extraction.needs_human_review:
+            return {"tool_calls": list(state.get("tool_calls", []))}
         planned = state.get("planned_tools", [])
         tool_calls = list(state.get("tool_calls", []))
         updates = {}

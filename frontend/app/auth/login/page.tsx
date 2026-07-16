@@ -16,27 +16,32 @@ export default function LoginPage() {
   const [signupDone, setSignupDone] = useState(false);
 
   async function handleSubmit() {
+    if (loading) return;
     setLoading(true);
     setError("");
 
-    if (mode === "signin") {
-      const { error } = await supabase.auth.signInWithPassword({ email, password });
-      if (error) {
-        setError(error.message);
+    try {
+      if (mode === "signin") {
+        const { error } = await supabase.auth.signInWithPassword({ email, password });
+        if (error) {
+          setError(error.message);
+        } else {
+          router.push("/dashboard");
+          router.refresh();
+        }
       } else {
-        router.push("/dashboard");
-        router.refresh();
+        const { error } = await supabase.auth.signUp({ email, password });
+        if (error) {
+          setError(error.message);
+        } else {
+          setSignupDone(true);
+        }
       }
-    } else {
-      const { error } = await supabase.auth.signUp({ email, password });
-      if (error) {
-        setError(error.message);
-      } else {
-        setSignupDone(true);
-      }
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Authentication request failed. Check your connection and try again.");
+    } finally {
+      setLoading(false);
     }
-
-    setLoading(false);
   }
 
   if (signupDone) {

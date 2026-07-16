@@ -30,12 +30,24 @@ def create_client_tool(
     client_data: ExtractedClient = extraction.client
     user_id = state["user_id"]
 
+    if not client_data or not client_data.name:
+        return {}, ToolCall(
+            tool="create_client",
+            input={},
+            output={},
+            success=False,
+            error="No client name was extracted",
+        )
+
     payload = {
         "user_id": user_id,
         "name": client_data.name,
         "company": client_data.company,
         "phone": client_data.phone,
         "email": client_data.email,
+        "notes": " | ".join(
+            part for part in (client_data.address, client_data.gst_details) if part
+        ) or None,
     }
 
     try:

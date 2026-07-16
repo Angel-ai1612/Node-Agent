@@ -1,0 +1,5 @@
+25/07/2026, 10:16 - Rohan Mehta: Hi Mohammed, I need a website for Spice Garden restaurant.
+25/07/2026, 10:17 - Mohammed: Sure, what pages do you need?
+25/07/2026, 10:18 - Rohan Mehta: Home, Menu, Gallery, Reservation, Contact.
+25/07/2026, 10:19 - Rohan Mehta: Budget is INR 25000 and deadline is 15 August 2026.
+25/07/2026, 10:20 - Rohan Mehta: Email contact@spicegarden.example and phone +91 9876543210.

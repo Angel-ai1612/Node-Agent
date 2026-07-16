@@ -2,7 +2,7 @@
 
 import { useCallback, useRef, useState } from "react";
 import { Upload, CheckCircle, AlertCircle, Loader2 } from "lucide-react";
-import { uploadDocument, openIngestionStream, getErrorMessage } from "@/lib/api";
+import { getDocumentStatus, uploadDocument, openIngestionStream, getErrorMessage } from "@/lib/api";
 
 type Stage = "idle" | "uploading" | "processing" | "indexed" | "failed";
 
@@ -15,10 +15,12 @@ export function UploadZone({ token, onComplete }: UploadZoneProps) {
   const [stage, setStage] = useState<Stage>("idle");
   const [message, setMessage] = useState("");
   const [dragOver, setDragOver] = useState(false);
+  const [selectedFileName, setSelectedFileName] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
 
   const handleFile = useCallback(
     async (file: File) => {
+      setSelectedFileName(file.name);
       if (!token) {
         setStage("failed");
         setMessage("Not logged in. Please sign in again.");
@@ -42,6 +44,50 @@ export function UploadZone({ token, onComplete }: UploadZoneProps) {
         setStage("processing");
         setMessage("Upload accepted");
 
+        let streamFinished = false;
+        let fallbackStarted = false;
+
+        const finishFromDocumentStatus = async () => {
+          for (let attempt = 0; attempt < 60; attempt += 1) {
+            try {
+              const document = await getDocumentStatus(doc_id, token);
+              if (document.status === "indexed") {
+                streamFinished = true;
+                setStage("indexed");
+                setMessage("Indexed successfully");
+                onComplete?.(doc_id);
+                return;
+              }
+              if (document.status === "failed") {
+                streamFinished = true;
+                setStage("failed");
+                setMessage("Upload failed: indexing did not complete. Choose the file again to retry.");
+                return;
+              }
+            } catch (statusError: unknown) {
+              streamFinished = true;
+              setStage("failed");
+              setMessage(`Upload accepted, but document status could not be checked: ${getErrorMessage(statusError)}`);
+              return;
+            }
+
+            await new Promise((resolve) => window.setTimeout(resolve, 2000));
+          }
+
+          if (!streamFinished) {
+            setStage("failed");
+            setMessage("Upload accepted, but indexing did not finish within two minutes. Refresh the page to check its status.");
+          }
+        };
+
+        const startStatusFallback = () => {
+          if (streamFinished || fallbackStarted) return;
+          fallbackStarted = true;
+          setStage("processing");
+          setMessage("Progress stream unavailable. Checking document status...");
+          void finishFromDocumentStatus();
+        };
+
         const ws = openIngestionStream(doc_id, token, (evt) => {
           if (evt.event === "status") {
             const labels: Record<string, string> = {
@@ -56,6 +102,7 @@ export function UploadZone({ token, onComplete }: UploadZoneProps) {
             setMessage(labels[evt.status ?? ""] ?? evt.message ?? evt.status ?? "");
           }
           if (evt.event === "done") {
+            streamFinished = true;
             ws.close();
             if (evt.status === "indexed") {
               setStage("indexed");
@@ -66,18 +113,17 @@ export function UploadZone({ token, onComplete }: UploadZoneProps) {
             }
           }
           if (evt.event === "error") {
+            streamFinished = true;
             ws.close();
             setStage("failed");
             setMessage(evt.message ?? "An error occurred during indexing.");
           }
         });
-        ws.onerror = () => {
-          setStage("failed");
-          setMessage("Upload reached the backend, but the progress stream could not connect.");
-        };
+        ws.onerror = startStatusFallback;
+        ws.onclose = startStatusFallback;
       } catch (err: unknown) {
         setStage("failed");
-        setMessage(getErrorMessage(err, "Upload failed"));
+        setMessage(`Upload failed: ${getErrorMessage(err, "Unexpected upload error")}`);
       } finally {
         if (inputRef.current) inputRef.current.value = "";
       }
@@ -131,6 +177,7 @@ export function UploadZone({ token, onComplete }: UploadZoneProps) {
             {stage === "indexed" ? "Document indexed!" : stage === "failed" ? message : "Drop a WhatsApp export or PDF here"}
           </p>
           <p style={styles.secondaryText}>or click to browse (.txt, .pdf - max 20MB)</p>
+          {selectedFileName && <p style={styles.selectedFile}>Selected: {selectedFileName}</p>}
           <button
             type="button"
             onClick={() => inputRef.current?.click()}
@@ -211,6 +258,12 @@ const styles: Record<string, React.CSSProperties> = {
     margin: 0,
     color: "#9e9688",
     fontSize: 12,
+  },
+  selectedFile: {
+    margin: "10px 0 0",
+    color: "#b5afa5",
+    fontSize: 12,
+    overflowWrap: "anywhere",
   },
   button: {
     marginTop: 18,

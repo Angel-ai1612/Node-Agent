@@ -13,6 +13,21 @@ interface Summary {
   total_clients: number;
   overdue_invoices: number;
   pending_deliverables: number;
+  total_documents: number;
+  indexed_documents: number;
+  failed_documents: number;
+  ask_queries_today: number;
+  uploads_today: number;
+  agent_runs_today: number;
+  recent_activity: Activity[];
+}
+
+interface Activity {
+  id: string;
+  type: string;
+  status: string;
+  summary?: string | null;
+  created_at: string;
 }
 
 interface MonthRevenue {
@@ -80,6 +95,25 @@ export default function AnalyticsPage() {
               <KpiCard label="Total clients" value={String(summary!.total_clients)} sub="all time" color="#e8d5b0" />
               <KpiCard label="Overdue invoices" value={String(summary!.overdue_invoices)} sub="need follow-up" color="#fb923c" />
               <KpiCard label="Pending deliverables" value={String(summary!.pending_deliverables)} sub="across all projects" color="#a78bfa" />
+            </div>
+
+            <div style={s.section}>
+              <h2 style={s.sectionTitle}>Product activity today</h2>
+              <div style={s.kpiGrid}>
+                <KpiCard label="Ask queries" value={String(summary!.ask_queries_today)} sub="grounded document questions" color="#60a5fa" />
+                <KpiCard label="Uploads" value={String(summary!.uploads_today)} sub={`${summary!.indexed_documents} indexed · ${summary!.failed_documents} failed total`} color="#e8d5b0" />
+                <KpiCard label="Agent runs" value={String(summary!.agent_runs_today)} sub={`${summary!.total_documents} documents total`} color="#a78bfa" />
+              </div>
+            </div>
+
+            <div style={s.section}>
+              <h2 style={s.sectionTitle}>Recent activity</h2>
+              {summary!.recent_activity.length === 0 ? <p style={s.muted}>No activity recorded yet.</p> : <div style={s.activityList}>
+                {summary!.recent_activity.map((activity) => <div key={`${activity.type}-${activity.id}`} style={s.activityRow}>
+                  <div><div style={s.activityType}>{activity.type.replace(/_/g, " ")}</div>{activity.summary && <div style={s.activitySummary}>{activity.summary}</div>}</div>
+                  <div style={s.activityMeta}>{activity.status} · {new Date(activity.created_at).toLocaleString()}</div>
+                </div>)}
+              </div>}
             </div>
 
             {/* Revenue chart */}
@@ -185,4 +219,7 @@ const s: Record<string, React.CSSProperties> = {
   clientName:  { fontSize: 14, color: "#e8e3da", fontWeight: 500 },
   clientCo:    { fontSize: 12, color: "#6b6659", marginTop: 2 },
   cell:        { fontSize: 13, color: "#9e9688" },
+  activityList:{ border: "1px solid #2a2a2a", borderRadius: 10, overflow: "hidden" },
+  activityRow: { padding: "12px 16px", background: "#141414", borderTop: "1px solid #242424", display: "flex", justifyContent: "space-between", gap: 16 },
+  activityType:{ color: "#d5d0c7", fontSize: 12, textTransform: "capitalize" }, activitySummary: { color: "#817b72", fontSize: 11, marginTop: 3 }, activityMeta: { color: "#6b6659", fontSize: 10, fontFamily: "monospace", whiteSpace: "nowrap" },
 };

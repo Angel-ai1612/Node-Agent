@@ -1,0 +1,34 @@
+# Supabase schema update
+
+Run the SQL below in the Supabase SQL Editor for the Node-Agent project. It is idempotent and safe to run again: it only creates missing objects and columns. Local code changes do not update the live database automatically.
+
+```sql
+begin;
+
+create table if not exists public.usage_events (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.users(id) on delete cascade,
+  event_type text not null check (event_type in (
+    'upload', 'analyze', 'ask', 'agent_run', 'document_indexed', 'document_failed'
+  )),
+  metadata jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_usage_events_user_created
+  on public.usage_events(user_id, created_at desc);
+
+create index if not exists idx_usage_events_user_type_created
+  on public.usage_events(user_id, event_type, created_at desc);
+
+alter table public.agent_runs
+  add column if not exists intent text,
+  add column if not exists extraction jsonb,
+  add column if not exists confidence decimal(4,3),
+  add column if not exists needs_human_review boolean not null default false,
+  add column if not exists error text;
+
+commit;
+```
+
+After it succeeds, restart the backend and verify `GET /usage/summary` with an authenticated request.

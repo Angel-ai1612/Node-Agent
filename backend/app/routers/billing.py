@@ -22,6 +22,7 @@ from pydantic import BaseModel
 from app.config import get_settings
 from app.database import get_db
 from app.routers.auth import CurrentUser, get_current_user
+from app.services.usage import get_usage_summary
 
 logger = logging.getLogger("routers.billing")
 router = APIRouter()
@@ -294,24 +295,14 @@ def _invalidate_plan_cache(sub_id: str):
 
 
 async def _get_usage(user_id: str) -> dict:
-    """
-    Today's usage counts — MVP version.
-    Counts agent_runs and documents created today directly from Supabase.
-    """
+    """Return real event-backed counters in the legacy billing shape."""
     try:
-        from datetime import date
-        db = get_db()
-        today = date.today().isoformat()
-
-        uploads = db.table("documents").select("id", count="exact") \
-            .eq("user_id", user_id).gte("created_at", today).execute()
-        runs = db.table("agent_runs").select("id", count="exact") \
-            .eq("user_id", user_id).gte("created_at", today).execute()
-
+        today = get_usage_summary(user_id)["today"]
         return {
-            "upload": uploads.count or 0,
-            "agent_run": runs.count or 0,
-            "chat": 0,
+            "upload": today["uploads"],
+            "agent_run": today["agent_runs"],
+            "chat": today["asks"],
         }
-    except Exception:
+    except Exception as exc:
+        logger.warning("Billing usage counters unavailable: %s", exc)
         return {"upload": 0, "agent_run": 0, "chat": 0}

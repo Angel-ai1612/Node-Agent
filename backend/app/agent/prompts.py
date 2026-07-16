@@ -46,7 +46,9 @@ Extract all available information. Respond with ONLY valid JSON conforming to th
     "name": "<full name or null>",
     "company": "<company name or null>",
     "phone": "<phone number with country code or null>",
-    "email": "<email or null>"
+    "email": "<email or null>",
+    "address": "<address or null>",
+    "gst_details": "<GSTIN or other GST details or null>"
   }},
   "project": {{
     "title": "<short project title or null>",
@@ -54,6 +56,9 @@ Extract all available information. Respond with ONLY valid JSON conforming to th
     "budget": <number in INR or null>,
     "currency": "INR",
     "advance_percent": <number 0-100 or null>,
+    "advance_amount": <number or null>,
+    "payment_terms": "<payment schedule or terms or null>",
+    "deadline": "<YYYY-MM-DD or null>",
     "start_date": "<YYYY-MM-DD or null>",
     "end_date": "<YYYY-MM-DD or null>",
     "deliverables": [
@@ -74,6 +79,8 @@ Rules:
 - Phone numbers: include country code (e.g. +919876543210)
 - Dates: convert natural language ("end of Jan", "31st") to YYYY-MM-DD using context clues
 - Budget: extract the TOTAL project value, not the advance amount
+- Keep the total budget, advance amount/percent, and payment terms as separate fields
+- Put the agreed final delivery date in deadline and end_date when both mean the same date
 - If the document is in Hindi or mixed Hindi/English, extract correctly
 - Do not invent information — only extract what is explicitly stated
 """
@@ -92,16 +99,12 @@ Available tools (in suggested execution order):
 - create_client: Create or update client record in CRM
 - create_project: Create project with scope and budget
 - create_deliverables: Add deliverable items to a project
-- draft_invoice: Create invoice record with line items (Phase 3)
-- create_calendar_event: Add deadline to Google Calendar (Phase 3)
-- build_whatsapp_link: Generate follow-up message link (Phase 3)
 
 Rules:
 - If confidence < 0.4 or needs_human_review is true: return only ["flag_for_review"]
 - If client data exists: always include create_client
 - If project data exists with title: include create_project after create_client
 - If deliverables exist: include create_deliverables after create_project
-- If intent is payment_discussion or invoice_request and project budget exists: include draft_invoice after create_project
 - Do not include tools that are not listed above
 
 Respond with ONLY valid JSON:
