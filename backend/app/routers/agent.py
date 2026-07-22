@@ -7,10 +7,12 @@ from app.agent.graph import build_tool_executor, run_agent
 from app.agent.schemas import AgentRunResponse
 from app.agent.state import AgentState, ExtractionResult, ToolCall
 from app.database import get_db
-from app.routers.auth import CurrentUser, get_current_user, verify_supabase_token
+from app.routers.auth import CurrentUser, authenticate_websocket, get_current_user
 from app.services.llm_client import is_llm_configured
 from app.services.invoice_service import InvoiceServiceError, draft_invoice_for_run
-from app.services.usage import record_usage
+from app.services.usage import record_usage, reserve_usage
+from app.services.workflow_events import make_event_recorder
+from app.services.workflow_projections import project_execution_summary, update_hourly_metrics
 
 logger = logging.getLogger("routers.agent")
 router = APIRouter()
@@ -34,7 +36,7 @@ async def trigger_run(doc_id: str, user: Annotated[CurrentUser, Depends(get_curr
     if not doc.get("raw_text"): raise HTTPException(400,"No text")
 
     usage_metadata = {"document_id": doc_id, "doc_type": doc["doc_type"]}
-    record_usage(user.id, "agent_run", usage_metadata, db=db)
+    reserve_usage(user.id, "agent_run", usage_metadata, db=db)
 
     run_id = str(uuid.uuid4())
     db.table("agent_runs").insert({"id":run_id,"user_id":user.id,"document_id":doc_id,"status":"running"}).execute()
@@ -48,36 +50,40 @@ async def trigger_run(doc_id: str, user: Annotated[CurrentUser, Depends(get_curr
             doc["raw_text"],
             db,
             execute_tools=False,
-        )
-        extraction = final.get("extraction")
-        actions: list[ToolCall] = []
-        summary = "Extraction ready. Review the fields before applying any changes."
-
-        run_payload = {
-            "status":"pending_review",
-            "summary":summary,
-            "actions_taken":[],
-            "intent": final.get("doc_intent"),
-            "extraction": extraction.model_dump() if extraction else None,
-            "confidence": extraction.confidence if extraction else 0.0,
-            "needs_human_review": extraction.needs_human_review if extraction else True,
-        }
-        db.table("agent_runs").update(run_payload).eq("id",run_id).eq("user_id", user.id).execute()
-
-        return AgentRunResponse(
-            run_id=run_id,
-            status="pending_review",
-            intent=final.get("doc_intent"),
-            summary=summary,
-            extraction=extraction,
-            confidence=extraction.confidence if extraction else 0.0,
-            needs_human_review=extraction.needs_human_review if extraction else True,
-            actions=actions,
+            execution_id=run_id,
         )
     except Exception as e:
         logger.error(f"Agent run failed: {e}", exc_info=True)
         db.table("agent_runs").update({"status":"failed", "error": str(e)[:500]}).eq("id",run_id).eq("user_id", user.id).execute()
         raise HTTPException(500,f"Agent failed: {e}")
+
+    project_execution_summary(run_id, user.id, db=db)
+    update_hourly_metrics(user.id, execution_id=run_id, db=db)
+    extraction = final.get("extraction")
+    actions: list[ToolCall] = []
+    summary = "Extraction ready. Review the fields before applying any changes."
+
+    run_payload = {
+        "status":"pending_review",
+        "summary":summary,
+        "actions_taken":[],
+        "intent": final.get("doc_intent"),
+        "extraction": extraction.model_dump() if extraction else None,
+        "confidence": extraction.confidence if extraction else 0.0,
+        "needs_human_review": extraction.needs_human_review if extraction else True,
+    }
+    db.table("agent_runs").update(run_payload).eq("id",run_id).eq("user_id", user.id).execute()
+
+    return AgentRunResponse(
+        run_id=run_id,
+        status="pending_review",
+        intent=final.get("doc_intent"),
+        summary=summary,
+        extraction=extraction,
+        confidence=extraction.confidence if extraction else 0.0,
+        needs_human_review=extraction.needs_human_review if extraction else True,
+        actions=actions,
+    )
 
 @router.get("/runs")
 async def list_runs(user: Annotated[CurrentUser, Depends(get_current_user)]):
@@ -183,6 +189,8 @@ async def approve_run(
         "error": None,
     }).eq("id", run_id).eq("user_id", user.id).eq("status", "applying").execute()
     record_usage(user.id, "review_approved", {"run_id": run_id}, db=db)
+    record = make_event_recorder(run_id, user.id, db=db)
+    record("review_approved", payload={"summary": summary})
     response = _serialise_run(_get_owned_run(db, run_id, user.id))
     response["client_id"] = result.get("client_id")
     response["project_id"] = result.get("project_id")
@@ -203,6 +211,8 @@ async def reject_run(
         "summary": "Extraction rejected. No changes were applied.",
         "actions_taken": [],
     }).eq("id", run_id).eq("user_id", user.id).eq("status", "pending_review").execute()
+    record = make_event_recorder(run_id, user.id, db=db)
+    record("review_rejected")
     return _serialise_run(_get_owned_run(db, run_id, user.id))
 
 
@@ -287,13 +297,9 @@ def _approval_summary(actions: list[ToolCall]) -> str:
     return "Reviewed changes applied: " + "; ".join(labels) + "."
 
 @router.websocket("/stream/{run_id}")
-async def stream_run(websocket: WebSocket, run_id: str, token: str = ""):
-    await websocket.accept()
-    try:
-        user = await verify_supabase_token(token)
-    except HTTPException as e:
-        await websocket.send_json({"event": "error", "message": e.detail})
-        await websocket.close()
+async def stream_run(websocket: WebSocket, run_id: str):
+    user = await authenticate_websocket(websocket)
+    if user is None:
         return
 
     db = get_db()

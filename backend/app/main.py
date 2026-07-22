@@ -8,7 +8,8 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from app.config import get_settings
-from app.routers import auth, documents, clients, projects, invoices, agent, chat, billing, analytics, usage
+from app.middleware.body_limit import RequestBodyLimitMiddleware
+from app.routers import auth, documents, clients, projects, invoices, agent, chat, billing, analytics, usage, workflows
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("app")
@@ -20,6 +21,15 @@ async def lifespan(app: FastAPI):
     yield
 
 app = FastAPI(title="Node-Agent MVP", version="0.1.0", lifespan=lifespan)
+
+app.add_middleware(
+    RequestBodyLimitMiddleware,
+    default_limit=settings.max_request_body_bytes,
+    route_limits={
+        ("POST", "/documents/upload"): settings.max_upload_body_bytes,
+        ("POST", "/billing/webhook"): settings.max_webhook_body_bytes,
+    },
+)
 
 app.add_middleware(
     CORSMiddleware,
@@ -68,6 +78,7 @@ app.include_router(chat.router,      prefix="/chat",      tags=["chat"])
 app.include_router(billing.router,   prefix="/billing",   tags=["billing"])
 app.include_router(analytics.router, prefix="/analytics", tags=["analytics"])
 app.include_router(usage.router,     prefix="/usage",     tags=["usage"])
+app.include_router(workflows.router, prefix="/workflows", tags=["workflows"])
 
 @app.get("/health")
 async def health():

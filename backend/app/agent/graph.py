@@ -5,6 +5,7 @@ Synchronous nodes, Groq for all LLM operations.
 from __future__ import annotations
 import logging
 from functools import partial
+from time import monotonic
 from typing import Callable
 
 from langgraph.graph import StateGraph, END
@@ -18,10 +19,11 @@ from app.agent.nodes.planner import planner_node
 from app.agent.nodes.summariser import summariser_node
 from app.agent.tools.client_tools import create_client_tool
 from app.agent.tools.project_tools import create_project_tool, create_deliverables_tool
+from app.services.workflow_events import _timing_wrapper, make_event_recorder
 
 logger = logging.getLogger("agent.graph")
 
-def build_tool_executor(db: Client, *, allow_reviewed: bool = False) -> Callable:
+def build_tool_executor(db: Client, *, allow_reviewed: bool = False, record_event: Callable | None = None) -> Callable:
     TOOLS = {
         "create_client":        partial(create_client_tool, db=db),
         "create_project":       partial(create_project_tool, db=db),
@@ -49,21 +51,30 @@ def build_tool_executor(db: Client, *, allow_reviewed: bool = False) -> Callable
             u, call = fn(state=merged)
             tool_calls.append(call)
             updates.update(u)
+            if record_event:
+                record_event("tool_executed", event_name=name, payload={"success": call.success, "error": call.error})
         return {**updates, "tool_calls": tool_calls}
 
     return tool_executor
 
-def build_graph(db: Client, *, execute_tools: bool = True) -> StateGraph:
+def build_graph(db: Client, *, execute_tools: bool = True, record_event: Callable | None = None) -> StateGraph:
     graph = StateGraph(AgentState)
-    graph.add_node("classifier",       classifier_node)
-    graph.add_node("memory_retriever", memory_retriever_node)
-    graph.add_node("extractor",        extractor_node)
-    graph.add_node("planner",          planner_node)
-    graph.add_node(
-        "tool_executor",
-        build_tool_executor(db) if execute_tools else lambda _state: {"tool_calls": []},
-    )
-    graph.add_node("summariser",       summariser_node)
+
+    nodes = {
+        "classifier":       classifier_node,
+        "memory_retriever": memory_retriever_node,
+        "extractor":        extractor_node,
+        "planner":          planner_node,
+        "tool_executor":    build_tool_executor(db, record_event=record_event) if execute_tools else lambda _s: {"tool_calls": []},
+        "summariser":       summariser_node,
+    }
+
+    if record_event:
+        for name, fn in nodes.items():
+            graph.add_node(name, _timing_wrapper(name, fn, record_event))
+    else:
+        for name, fn in nodes.items():
+            graph.add_node(name, fn)
 
     graph.set_entry_point("classifier")
     graph.add_edge("classifier",       "memory_retriever")
@@ -82,8 +93,16 @@ def run_agent(
     db: Client,
     *,
     execute_tools: bool = True,
+    execution_id: str | None = None,
 ) -> AgentState:
-    compiled = build_graph(db, execute_tools=execute_tools)
+    logger.info(f"[run_agent] user={user_id} doc={doc_id} exec={execution_id}")
+
+    record: Callable | None = None
+    if execution_id:
+        record = make_event_recorder(execution_id, user_id, db=db)
+        record("started")
+
+    compiled = build_graph(db, execute_tools=execute_tools, record_event=record)
     initial: AgentState = {
         "user_id": user_id, "doc_id": doc_id, "doc_type": doc_type, "raw_text": raw_text,
         "doc_intent": None, "doc_summary": None, "retrieved_context": None,
@@ -91,7 +110,17 @@ def run_agent(
         "client_id": None, "project_id": None, "invoice_id": None,
         "summary": None, "error": None,
     }
-    logger.info(f"[run_agent] user={user_id} doc={doc_id}")
-    final = compiled.invoke(initial)
-    logger.info(f"[run_agent] done: {final.get('summary','')[:80]}")
-    return final
+    try:
+        final = compiled.invoke(initial)
+        if record:
+            error = final.get("error")
+            if error:
+                record("failed", payload={"error": str(error)[:500]})
+            else:
+                record("completed")
+        logger.info(f"[run_agent] done: {final.get('summary','')[:80]}")
+        return final
+    except Exception as exc:
+        if record:
+            record("failed", payload={"error": str(exc)[:500]})
+        raise

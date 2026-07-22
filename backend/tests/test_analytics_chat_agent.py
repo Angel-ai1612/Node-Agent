@@ -127,6 +127,7 @@ def test_analytics_includes_invoice_counts_revenue_and_pending_total(monkeypatch
 def test_chat_returns_no_documents_message_without_llm(monkeypatch):
     app.dependency_overrides[get_current_user] = fake_user
     monkeypatch.setattr(chat, "get_db", lambda: FakeDb({"documents": Result([], 0)}))
+    monkeypatch.setattr(chat, "reserve_usage", lambda *_args, **_kwargs: None)
     try:
         response = TestClient(app).post("/chat/", json={"question": "What did Rohan ask for?"})
     finally:
@@ -191,6 +192,8 @@ class AgentQuery:
     def eq(self, field, value):
         self.db.filters.append((self.table, field, value))
         return self
+    def gte(self, *_args, **_kwargs): return self
+    def order(self, *_args, **_kwargs): return self
     def single(self): return self
     def insert(self, _payload): self.operation = "insert"; return self
     def update(self, _payload): self.operation = "update"; return self
@@ -210,7 +213,7 @@ def test_agent_run_scopes_document_lookup_to_authenticated_user(monkeypatch):
     recorded = []
     app.dependency_overrides[get_current_user] = fake_user
     monkeypatch.setattr(agent_router, "get_db", lambda: db)
-    monkeypatch.setattr(agent_router, "record_usage", lambda user_id, event_type, *_args, **_kwargs: recorded.append((user_id, event_type)))
+    monkeypatch.setattr(agent_router, "reserve_usage", lambda user_id, event_type, *_args, **_kwargs: recorded.append((user_id, event_type)))
     call_options = []
     monkeypatch.setattr(agent_router, "run_agent", lambda *_args, **kwargs: call_options.append(kwargs) or {**_state(ExtractionResult(confidence=0.2, needs_human_review=True)), "doc_intent": "unclear", "summary": "Review required."})
     try:
@@ -223,7 +226,9 @@ def test_agent_run_scopes_document_lookup_to_authenticated_user(monkeypatch):
     assert response.json()["actions"] == []
     assert ("documents", "user_id", "user-1") in db.filters
     assert recorded == [("user-1", "agent_run")]
-    assert call_options == [{"execute_tools": False}]
+    assert len(call_options) == 1
+    assert call_options[0]["execute_tools"] is False
+    assert "execution_id" in call_options[0]
 
 
 def test_agent_run_rejects_unowned_document(monkeypatch):

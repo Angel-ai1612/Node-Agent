@@ -210,3 +210,61 @@ ALTER TABLE agent_runs
   ADD COLUMN IF NOT EXISTS confidence DECIMAL(4,3),
   ADD COLUMN IF NOT EXISTS needs_human_review BOOLEAN NOT NULL DEFAULT false,
   ADD COLUMN IF NOT EXISTS error TEXT;
+
+-- ── Workflow Analytics (Phase 6) ───────────────────────────────────────────────
+
+-- Append-only event store for workflow (agent) execution steps.
+CREATE TABLE IF NOT EXISTS workflow_events (
+  id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  workflow_type   TEXT NOT NULL DEFAULT 'agent_execution',
+  execution_id    UUID NOT NULL REFERENCES agent_runs(id) ON DELETE CASCADE,
+  user_id         UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  event_type      TEXT NOT NULL,    -- started | node_started | node_completed | node_failed | completed | failed | tool_executed
+  event_name      TEXT,             -- node name (classifier, extractor, ...) or tool name
+  payload         JSONB DEFAULT '{}',
+  duration_ms     BIGINT,           -- elapsed milliseconds for node_completed / node_failed events
+  created_at      TIMESTAMPTZ DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_workflow_events_exec
+  ON workflow_events(execution_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_workflow_events_user_time
+  ON workflow_events(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_workflow_events_type_time
+  ON workflow_events(event_type, created_at);
+
+-- Read model: per-execution summary (kept in sync via projection).
+CREATE TABLE IF NOT EXISTS workflow_execution_summary (
+  execution_id    UUID PRIMARY KEY REFERENCES agent_runs(id) ON DELETE CASCADE,
+  workflow_type   TEXT NOT NULL DEFAULT 'agent_execution',
+  user_id         UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  status          TEXT NOT NULL,
+  started_at      TIMESTAMPTZ,
+  completed_at    TIMESTAMPTZ,
+  duration_ms     BIGINT,
+  node_count      INT DEFAULT 0,
+  tool_count      INT DEFAULT 0,
+  error_message   TEXT,
+  created_at      TIMESTAMPTZ DEFAULT now(),
+  updated_at      TIMESTAMPTZ DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_workflow_summary_user
+  ON workflow_execution_summary(user_id, created_at DESC);
+
+-- Pre-computed hourly rollup for dashboards.
+CREATE TABLE IF NOT EXISTS workflow_hourly_metrics (
+  id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id         UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  hour_bucket     TIMESTAMPTZ NOT NULL,
+  executions      INT DEFAULT 0,
+  success_count   INT DEFAULT 0,
+  failure_count   INT DEFAULT 0,
+  avg_duration_ms BIGINT DEFAULT 0,
+  node_breakdown  JSONB DEFAULT '{}',
+  created_at      TIMESTAMPTZ DEFAULT now(),
+  updated_at      TIMESTAMPTZ DEFAULT now()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_workflow_metrics_bucket
+  ON workflow_hourly_metrics(user_id, hour_bucket);
