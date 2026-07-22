@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 from time import monotonic
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 
 from app.database import get_db
 
@@ -26,6 +26,9 @@ VALID_EVENT_TYPES = frozenset({
     "review_rejected",
 })
 
+if TYPE_CHECKING:
+    from supabase import Client
+
 
 def record_workflow_event(
     execution_id: str,
@@ -35,7 +38,7 @@ def record_workflow_event(
     event_name: str | None = None,
     payload: dict[str, Any] | None = None,
     duration_ms: int | None = None,
-    db=None,
+    db: Client | None = None,
 ) -> bool:
     """Append one event to the workflow event store.
 
@@ -67,12 +70,14 @@ def make_event_recorder(
     execution_id: str,
     user_id: str,
     *,
-    db=None,
+    db: Client | None = None,
 ) -> Callable[..., None]:
     """Return a best-effort closure that captures the three common fields.
 
-    Usage inside a LangGraph node or tool:
+    Returns a function that records events with the given execution_id and user_id.
+    The returned function is best-effort and never raises exceptions.
 
+    Usage inside a LangGraph node or tool:
         record = make_event_recorder(execution_id, user_id, db=db)
         record("node_started", event_name="classifier")
         ...
@@ -98,7 +103,22 @@ def make_event_recorder(
 
 
 def _timing_wrapper(node_name: str, fn: Callable, record: Callable) -> Callable:
-    """Wrap a LangGraph node function with start/completed/failed events."""
+    """Wrap a LangGraph node function with start/completed/failed events.
+
+    This decorator injects timing and event recording around a node execution:
+    - Records "node_started" before execution
+    - Records "node_completed" with duration on success
+    - Records "node_failed" with error payload on exception
+    - Returns the original result or re-raises the exception
+
+    Args:
+        node_name: The name of the node (used in event_name)
+        fn: The LangGraph node function to wrap
+        record: The event recorder function from make_event_recorder
+
+    Returns:
+        A wrapped function that maintains the original function's signature
+    """
     def wrapped(state: dict) -> dict:
         record("node_started", event_name=node_name)
         start = monotonic()

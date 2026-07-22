@@ -8,25 +8,40 @@ the execution completes.
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
+from typing import TYPE_CHECKING
 
 from app.database import get_db
 
 logger = logging.getLogger("services.workflow_projections")
 
-_EVENT_SELECT = "execution_id,event_type,event_name,duration_ms,created_at"
+if TYPE_CHECKING:
+    from supabase import Client
+
+_EVENT_SELECT_COLUMNS = "execution_id,event_type,event_name,duration_ms,created_at"
 
 
-def project_execution_summary(execution_id: str, user_id: str, *, db=None) -> dict | None:
+def project_execution_summary(
+    execution_id: str,
+    user_id: str,
+    *,
+    db: Client | None = None,
+) -> dict[str, str | int | None] | None:
     """Read events for a single execution and upsert the summary read model.
 
-    Returns the summary dict or None on failure.
+    Args:
+        execution_id: The execution ID to project.
+        user_id: The owner user ID (for authorization safety).
+        db: Optional Supabase client for dependency injection.
+
+    Returns:
+        Summary dict with execution details or None on failure.
     """
     try:
         client = db or get_db()
         rows = (
             client.table("workflow_events")
-            .select(_EVENT_SELECT)
+            .select(_EVENT_SELECT_COLUMNS)
             .eq("execution_id", execution_id)
             .order("created_at")
             .execute()
@@ -37,28 +52,29 @@ def project_execution_summary(execution_id: str, user_id: str, *, db=None) -> di
         logger.warning("project_execution_summary: query failed: %s", exc)
         return None
 
-    started_at = None
-    completed_at = None
+    started_at: str | None = None
+    completed_at: str | None = None
     status = "unknown"
     node_count = 0
     tool_count = 0
-    error_message = None
+    error_message: str | None = None
 
     for row in rows:
-        et = row.get("event_type", "")
-        if et == "started":
+        event_type = row.get("event_type", "")
+        if event_type == "started":
             started_at = row.get("created_at")
-        elif et == "completed":
+        elif event_type == "completed":
             completed_at = row.get("created_at")
             status = "completed"
-        elif et == "failed":
+        elif event_type == "failed":
             status = "failed"
             error_message = (row.get("payload") or {}).get("error") or ""
-        elif et == "node_completed":
+        elif event_type == "node_completed":
             node_count += 1
-        elif et == "tool_executed":
+        elif event_type == "tool_executed":
             tool_count += 1
 
+    duration_ms: int | None = None
     if started_at and completed_at:
         try:
             start = datetime.fromisoformat(started_at)
@@ -66,8 +82,6 @@ def project_execution_summary(execution_id: str, user_id: str, *, db=None) -> di
             duration_ms = int((end - start).total_seconds() * 1000)
         except (ValueError, TypeError):
             duration_ms = None
-    else:
-        duration_ms = None
 
     try:
         client.table("workflow_execution_summary").upsert({
@@ -97,12 +111,24 @@ def project_execution_summary(execution_id: str, user_id: str, *, db=None) -> di
     }
 
 
-def update_hourly_metrics(user_id: str, execution_id: str | None = None, *, db=None) -> bool:
-    """Recompute the hourly metric bucket for the current hour (or the hour of
-    the given execution_id).  Idempotent — safe to call on every completion.
+def update_hourly_metrics(
+    user_id: str,
+    execution_id: str | None = None,
+    *,
+    db: Client | None = None,
+) -> bool:
+    """Recompute the hourly metric bucket for the current hour (or the hour of the given execution_id).
 
-    When execution_id is omitted it refreshes the current hour for all
-    workflows belonging to the user.
+    Idempotent — safe to call on every completion.
+
+    Args:
+        user_id: The owner user ID for filtering summaries and events.
+        execution_id: Optional specific execution ID to refresh; if not provided,
+            refreshes the current hour for all of the user's workflows.
+        db: Optional Supabase client for dependency injection.
+
+    Returns:
+        True on success, False on failure.
     """
     try:
         client = db or get_db()
@@ -111,7 +137,7 @@ def update_hourly_metrics(user_id: str, execution_id: str | None = None, *, db=N
 
         rows = (
             client.table("workflow_execution_summary")
-            .select("status,duration_ms,node_count")
+            .select("status,duration_ms")
             .eq("user_id", user_id)
             .gte("updated_at", bucket)
             .execute()
@@ -125,7 +151,7 @@ def update_hourly_metrics(user_id: str, execution_id: str | None = None, *, db=N
         durations = [r.get("duration_ms") or 0 for r in rows if r.get("duration_ms")]
         avg_dur = sum(durations) // len(durations) if durations else 0
 
-        node_names: dict[str, dict] = {}
+        node_breakdown: dict[str, dict] = {}
         events = (
             client.table("workflow_events")
             .select("event_name,duration_ms")
@@ -139,7 +165,7 @@ def update_hourly_metrics(user_id: str, execution_id: str | None = None, *, db=N
         for ev in events:
             name = ev.get("event_name") or "unknown"
             dur = ev.get("duration_ms") or 0
-            entry = node_names.setdefault(name, {"count": 0, "total_duration_ms": 0})
+            entry = node_breakdown.setdefault(name, {"count": 0, "total_duration_ms": 0})
             entry["count"] += 1
             entry["total_duration_ms"] += dur
 
@@ -150,7 +176,7 @@ def update_hourly_metrics(user_id: str, execution_id: str | None = None, *, db=N
             "success_count": successes,
             "failure_count": failures,
             "avg_duration_ms": avg_dur,
-            "node_breakdown": node_names,
+            "node_breakdown": node_breakdown,
             "updated_at": now.isoformat(),
         }).execute()
         return True
@@ -159,8 +185,20 @@ def update_hourly_metrics(user_id: str, execution_id: str | None = None, *, db=N
         return False
 
 
-def get_workflow_timeline(execution_id: str, *, db=None) -> list[dict]:
-    """Return ordered list of events for a single execution."""
+def get_workflow_timeline(
+    execution_id: str,
+    *,
+    db: Client | None = None,
+) -> list[dict[str, str | int]]:
+    """Return ordered list of events for a single execution.
+
+    Args:
+        execution_id: The execution ID to fetch the timeline for.
+        db: Optional Supabase client for dependency injection.
+
+    Returns:
+        List of event records, empty list on failure.
+    """
     try:
         client = db or get_db()
         rows = (
