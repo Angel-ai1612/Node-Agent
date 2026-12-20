@@ -60,21 +60,21 @@
 
 <div align="center">
 
-<a href="#-cinematic-showcase"><code>📸 showcase</code></a>
+<a href="#cinematic-showcase"><code>📸 showcase</code></a>
 <sub> · </sub>
-<a href="#-features"><code>🎴 features</code></a>
+<a href="#features"><code>🎴 features</code></a>
 <sub> · </sub>
-<a href="#-architectural-blueprint"><code>🧬 architecture</code></a>
+<a href="#architectural-blueprint"><code>🧬 architecture</code></a>
 <sub> · </sub>
-<a href="#-powered-by"><code>⚡ tech stack</code></a>
+<a href="#powered-by"><code>⚡ tech stack</code></a>
 <sub> · </sub>
-<a href="#-one-click-local-orchestration"><code>🚀 setup</code></a>
+<a href="#one-click-local-orchestration"><code>🚀 setup</code></a>
 <sub> · </sub>
-<a href="#-roadmap"><code>🗺️ roadmap</code></a>
+<a href="#roadmap"><code>🗺️ roadmap</code></a>
 <sub> · </sub>
-<a href="#-contributing"><code>🤝 contribute</code></a>
+<a href="#contributing"><code>🤝 contribute</code></a>
 <sub> · </sub>
-<a href="#-license"><code>📄 license</code></a>
+<a href="#license"><code>📄 license</code></a>
 
 </div>
 
